@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.1.1';
+  const APP_VERSION = '1.1.2';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -141,6 +141,17 @@
     const s = box.state || {};
     return [num(s.gas_a && s.gas_a.level), num(s.gas_b && s.gas_b.level)];
   }
+  // gas sensors that stay silent although the box has run long enough to hear them
+  const GAS_GRACE_S = 300;
+  function gasMissing() {
+    if (!box.state || !boxOnline()) return [];
+    const up = num(box.state.uptime);
+    if (up != null && up < GAS_GRACE_S) return [];
+    const [a, b] = gasLevels();
+    return [['linke', a], ['rechte', b]].filter(([, v]) => v == null).map(([n]) => n);
+  }
+  // desk test firmware: the Truma values are simulated by the box itself
+  const simulated = () => !!(box.state && box.state.sim === 1);
   // days left from the consumption of the last up to 3 days of hourly history
   function reach() {
     const h = box.hist;
@@ -209,11 +220,15 @@
     else if (!box.state && (mode === 'demo' || box.conn === 'up')) out.push(banner('warn', 'Noch kein Stand von der Box.', 'Ist sie eingeschaltet und im WLAN?'));
     if (!forGas && box.state && boxOnline()) {
       const t = truma();
+      if (simulated()) out.push(banner('warn', 'Testmodus.', 'Diese Box ist mit keiner echten Heizung verbunden. Werte und Bestätigungen sind nur simuliert.'));
       if (t.cp_plus !== 1) out.push(banner('warn', 'Heizung nicht erreichbar.', 'Die Box erreicht das Truma-Bedienteil (CP plus) gerade nicht, Heizbefehle sind gesperrt.'));
       else if (t.error === 1) out.push(banner('bad', 'Die Heizung meldet einen Fehler.', (num(t.err_code) ? 'Code ' + t.err_code + '. ' : '') + 'Details stehen am Truma-Bedienteil (CP plus).'));
     }
     // gas: a nearly empty bottle gets a clear call to action
     if (forGas && box.state) {
+      const miss = gasMissing();
+      if (miss.length === 2) out.push(banner('bad', 'Keine Gassensoren gefunden.', 'Die Box empfängt keinen Sensor. Sind die Sensoren montiert, nah genug an der Box und die Batterien in Ordnung?'));
+      else if (miss.length) out.push(banner('warn', 'Der ' + miss[0] + ' Gassensor meldet sich nicht.', 'Ist er montiert, nah genug an der Box und die Batterie in Ordnung?'));
       const [a, b] = gasLevels();
       const crit = [['linke', a], ['rechte', b]].filter(([, v]) => level(v) === 'crit').map(([n]) => n);
       if (crit.length === 2) out.push(banner('bad', 'Beide Flaschen fast leer.', 'Bitte bald Gas besorgen.'));
@@ -239,7 +254,11 @@
     document.querySelectorAll('#fan button').forEach((b) => b.setAttribute('aria-pressed', String(known && +b.dataset.v === u.fan)));
     const room = num(t.room);
     $('roomnow').textContent = room == null ? '–' : de1(room) + ' °C';
-    $('peekheat').textContent = (u.on ? 'an · ' + u.t + ' °C' : 'aus') + (room == null ? '' : ' · innen ' + de1(room) + ' °C');
+    const ph = $('peekheat');
+    ph.replaceChildren();
+    if (box.state && boxOnline() && !cpOk()) ph.append(el('span', { class: 'crit' }, 'nicht erreichbar'));
+    else ph.append((u.on ? 'an · ' + u.t + ' °C' : 'aus') + (room == null ? '' : ' · innen ' + de1(room) + ' °C'));
+    if (simulated() && boxOnline()) ph.append(el('span', { class: 'low' }, ' · Testmodus'));
 
     const s = $('sync');
     let kind = sync.kind;
@@ -332,13 +351,15 @@
     $('bottles').innerHTML = bottle('l', 'Links', a) + bottle('r', 'Rechts', b);
     const known = [a, b].filter((v) => v != null);
     const minG = known.length ? Math.min(...known) : null;
-    $('tabgas').classList.toggle('alert', level(minG) === 'crit');
+    const miss = gasMissing();
+    $('tabgas').classList.toggle('alert', level(minG) === 'crit' || miss.length > 0);
 
     const r = reach();
     const reachEl = $('reach');
     reachEl.classList.toggle('soft', !r || !r.days);
     let reachTxt = '';
-    if (!known.length) reachEl.innerHTML = 'Noch keine Füllstände<small>Die Sensoren melden sich nach dem Start der Box.</small>';
+    if (miss.length === 2) reachEl.innerHTML = 'Keine Gassensoren gefunden<small>Die Box empfängt keinen Sensor.</small>';
+    else if (!known.length) reachEl.innerHTML = 'Noch keine Füllstände<small>Die Sensoren melden sich nach dem Start der Box.</small>';
     else if (!r) reachEl.innerHTML = 'Verbrauch wird noch ermittelt<small>dafür braucht die App den Verlauf der letzten Tage</small>';
     else if (r.low) (reachEl.innerHTML = 'Reicht noch lange<small>kaum Verbrauch in den letzten Tagen</small>'), (reachTxt = 'reicht lange');
     else {
@@ -348,13 +369,15 @@
     }
     const pk = $('peekgas');
     pk.replaceChildren();
-    if (!known.length) pk.append('noch keine Werte');
+    if (miss.length === 2) pk.append(el('span', { class: 'crit' }, 'Sensoren nicht gefunden'));
+    else if (!known.length) pk.append('noch keine Werte');
     else [a, b].forEach((v, i) => {
       if (i) pk.append(' · ');
       pk.append(el('span', { class: level(v) === 'crit' || level(v) === 'low' ? level(v) : '' }, v == null ? '–' : Math.round(v) + ' %'));
     });
     const critSide = [['links', a], ['rechts', b]].filter(([, v]) => level(v) === 'crit').map(([n]) => n);
-    if (critSide.length) pk.append(el('span', { class: 'crit' }, ' · ' + (critSide.length === 2 ? 'beide' : critSide[0]) + ' fast leer'));
+    if (miss.length === 1) pk.append(el('span', { class: 'low' }, ' · Sensor ' + (miss[0] === 'linke' ? 'links' : 'rechts') + ' fehlt'));
+    else if (critSide.length) pk.append(el('span', { class: 'crit' }, ' · ' + (critSide.length === 2 ? 'beide' : critSide[0]) + ' fast leer'));
     else if (reachTxt) pk.append(' · ' + reachTxt);
 
     const s = box.state || {};
@@ -517,6 +540,7 @@
       this.h = h;
       this.off = false;
       this.gasLow = false;
+      this.cut = null;
       const now = Math.floor(Date.now() / 1000);
       this.s = {
         dev: 'cozycab-demo', var: 'V1.A', fw: '4.0.0-demo', ts: now, cmd_seq: 0, rssi: -64,
@@ -594,6 +618,22 @@
       this.gasLow = low;
       this.s.gas_b.level = low ? 12 : 32;
       this.hist.gas_b = this.hist.gas_b.map((v, i) => +((low ? 54 : 74) - (42 * i) / 71).toFixed(1));
+      this.emit();
+    }
+    // demo: box online, but heater and gas sensors unplugged
+    setCut(on) {
+      if (on && !this.cut) {
+        this.cut = { a: this.s.gas_a, b: this.s.gas_b, cp: this.s.truma.cp_plus };
+        const none = { level: null, temp: null, batt: null, q: null };
+        this.s.gas_a = Object.assign({}, none);
+        this.s.gas_b = Object.assign({}, none);
+        this.s.truma.cp_plus = 0;
+      } else if (!on && this.cut) {
+        this.s.gas_a = this.cut.a;
+        this.s.gas_b = this.cut.b;
+        this.s.truma.cp_plus = this.cut.cp;
+        this.cut = null;
+      }
       this.emit();
     }
     wake() {}
@@ -881,6 +921,7 @@
     if (link instanceof DemoLink) {
       $('s-demo-off').textContent = link.off ? 'Box wieder online schalten' : 'Box offline schalten';
       $('s-demo-gas').textContent = link.gasLow ? 'Gas wieder normal' : 'Gas fast leer';
+      $('s-demo-cut').textContent = link.cut ? 'Sensoren wieder verbinden' : 'Heizung und Gassensoren trennen';
     }
     $('s-ver').textContent = `App ${APP_VERSION}`;
   }
@@ -916,6 +957,10 @@
   });
   $('s-demo-gas').addEventListener('click', () => {
     if (link instanceof DemoLink) link.setGasLow(!link.gasLow);
+    renderSettings();
+  });
+  $('s-demo-cut').addEventListener('click', () => {
+    if (link instanceof DemoLink) link.setCut(!link.cut);
     renderSettings();
   });
   $('s-rescan').addEventListener('click', () => {

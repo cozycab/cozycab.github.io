@@ -130,7 +130,9 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .seg button[aria-pressed="true"]{background:var(--seg-on);color:var(--fg);box-shadow:0 1px 3px rgba(0,0,0,.18)}
 .stack{display:grid;gap:12px}
 .hint{font-size:12.5px;color:var(--faint);margin:6px 0 0}
-.locked .ctl button{opacity:.6;cursor:not-allowed}
+.locked .ctl button{cursor:not-allowed}
+/* locked: values are not live, so the controls are clearly greyed out */
+.heat.locked .ctl,.heat.locked #power{filter:grayscale(1);opacity:.45}
 
 .sync{display:flex;align-items:center;justify-content:center;gap:8px;margin:-4px 0 14px;font-size:13.5px;color:var(--dim);text-align:center;min-height:20px}
 .sync .dot{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
@@ -371,6 +373,7 @@ dialog.sheet::backdrop{background:var(--scrim)}
       <p class="row-l" style="margin:0">Demo ausprobieren</p>
       <button class="btn" id="s-demo-off">Box offline schalten</button>
       <button class="btn" id="s-demo-gas">Gas fast leer</button>
+      <button class="btn" id="s-demo-cut">Heizung und Gassensoren trennen</button>
     </div>
     <div class="btns">
       <button class="btn" id="s-rescan">Andere Box einrichten (QR scannen)</button>
