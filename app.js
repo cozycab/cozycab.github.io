@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.2.0';
+  const APP_VERSION = '1.3.0';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -98,7 +98,7 @@
   applyTheme();
   let mode = null; // 'demo' | 'live' | null (setup screen)
   let link = null;
-  const box = { conn: 'idle', status: null, state: null, hist: null, seenAt: 0 };
+  const box = { conn: 'idle', status: null, state: null, hist: null, scan: null, seenAt: 0 };
   let want = null; // locally chosen heater state while a command is on its way
   let pendSeq = 0;
   // box settings (camper name, bottle names, active bottle) live in the box, shared by all phones
@@ -106,6 +106,12 @@
   let cfgSeq = 0;
   let cfgTimer = null;
   let cfgMsg = null; // null | 'busy' | 'ok' | error text
+  // gas sensor pairing (cmd "pair", list on topic scan)
+  let pairSeq = 0;
+  let pairTimer = null;
+  let pairMsg = '';
+  let pairOk = '';
+  let pairMore = false;
   let sendTimer = null;
   let ackTimer = null;
   let sync = { kind: 'idle', at: 0 };
@@ -163,8 +169,31 @@
     if (up != null && up < GAS_GRACE_S) return [];
     const [a, b] = gasLevels();
     const nm = gasNames();
-    return [[nm[0], a], [nm[1], b]].filter(([, v]) => v == null).map(([n]) => n);
+    const un = gasUnpaired();
+    return [[nm[0], a, un[0]], [nm[1], b, un[1]]].filter(([, v, u]) => v == null && !u).map(([n]) => n);
   }
+  // ---------- gas sensor pairing (firmware A-0.4.0+, contract section 9) ----------
+  // only boxes that report gas_x.mac can pair; mac null = slot not paired
+  const canPair = () => !!(box.state && box.state.gas_a && typeof box.state.gas_a === 'object' && 'mac' in box.state.gas_a);
+  const pairedMacs = () => {
+    const s = box.state || {};
+    return [(s.gas_a && s.gas_a.mac) || null, (s.gas_b && s.gas_b.mac) || null];
+  };
+  const gasUnpaired = () => (canPair() ? pairedMacs().map((m) => !m) : [false, false]);
+  const WEAK_RSSI = -90; // weaker candidates only behind "show more"
+  const sigBars = (r) => (r >= -65 ? 4 : r >= -75 ? 3 : r >= -85 ? 2 : 1);
+  const sigText = (r) => ['', 'schwach', 'mittel', 'stark', 'sehr stark'][sigBars(r)];
+  // exactly two sensors clearly stronger than all others -> suggest them (owner still confirms)
+  function pairSuggestion(list) {
+    const ok = (list || []).filter((c) => num(c.rssi) != null && c.seen >= 2);
+    if (ok.length < 2) return null;
+    const [x, y, z] = ok;
+    if (y.rssi < -85) return null;
+    if (z && y.rssi - z.rssi < 15) return null;
+    return [x.mac, y.mac];
+  }
+  const searching = () => !!(box.scan && !box.scan.done && scanLeft() > 0);
+  const scanLeft = () => (box.scan ? Math.max(0, Math.round(num(box.scan.left) - (Date.now() - box.scan.at) / 1000)) : 0);
   // desk test firmware: the Truma values are simulated by the box itself
   const simulated = () => !!(box.state && box.state.sim === 1);
   // days left from the consumption of the last up to 3 days of hourly history
@@ -334,7 +363,7 @@
     host.firstElementChild.setAttribute('aria-label', label);
   }
 
-  function bottle(id, name, pct, inUse) {
+  function bottle(id, name, pct, inUse, unpaired) {
     const lv = level(pct);
     const col = lv === 'crit' ? 'var(--bad)' : lv === 'low' ? 'var(--warn)' : 'var(--ok)';
     const p = pct == null ? 0 : Math.max(0, Math.min(100, pct));
@@ -354,20 +383,24 @@
     </svg>`;
     const r = Math.round(p);
     const kg = ((prefs.kg * p) / 100).toFixed(1).replace('.', ',');
-    const flag = lv === 'crit' ? '<span class="flag crit">fast leer</span>' : lv === 'low' ? '<span class="flag low">wird knapp</span>' : lv === 'none' ? '<span class="flag">kein Signal</span>' : '';
+    const flag = unpaired ? '<span class="flag">nicht gekoppelt</span>' : lv === 'crit' ? '<span class="flag crit">fast leer</span>' : lv === 'low' ? '<span class="flag low">wird knapp</span>' : lv === 'none' ? '<span class="flag">kein Signal</span>' : '';
     const txtCol = lv === 'crit' ? 'var(--bad-text)' : lv === 'low' ? 'var(--warn-text)' : lv === 'none' ? 'var(--faint)' : 'var(--fg)';
     name = esc(name);
     const aria = pct == null ? `Flasche ${name}: kein Messwert` : `Flasche ${name}: ${r} Prozent, ca. ${kg} Kilo`;
     return `<div class="bottle" role="group" aria-label="${aria}">${svg}
       <div><div class="pct" style="color:${txtCol}">${pct == null ? '–' : r}<small>&nbsp;%</small></div>
-      <div class="bname">${name}</div>${inUse ? '<span class="flag use">in Benutzung</span>' : ''}<div class="kg">${pct == null ? 'Füllstand unbekannt' : `ca.&nbsp;${kg}&nbsp;kg von&nbsp;${prefs.kg}`}</div>${flag}</div></div>`;
+      <div class="bname">${name}</div>${inUse ? '<span class="flag use">in Benutzung</span>' : ''}<div class="kg">${unpaired ? 'kein Sensor zugeordnet' : pct == null ? 'Füllstand unbekannt' : `ca.&nbsp;${kg}&nbsp;kg von&nbsp;${prefs.kg}`}</div>${flag}</div></div>`;
   }
 
   function renderGas() {
     const [a, b] = gasLevels();
     const nm = gasNames();
     const act = activeGas();
-    $('bottles').innerHTML = bottle('l', nm[0], a, act === 0) + bottle('r', nm[1], b, act === 1);
+    const un = gasUnpaired();
+    $('bottles').innerHTML = bottle('l', nm[0], a, act === 0, un[0]) + bottle('r', nm[1], b, act === 1, un[1]);
+    $('pair-entry').hidden = !canPair();
+    $('btn-pair').textContent = un[0] && un[1] ? 'Gassensoren jetzt koppeln' : 'Gassensoren koppeln oder ändern';
+    $('btn-pair').classList.toggle('primary', un[0] && un[1]);
     $('gas-act-box').hidden = act == null;
     document.querySelectorAll('#gas-act button').forEach((btn) => {
       btn.textContent = nm[+btn.dataset.v];
@@ -383,7 +416,8 @@
     const reachEl = $('reach');
     reachEl.classList.toggle('soft', !r || !r.days);
     let reachTxt = '';
-    if (miss.length === 2) reachEl.innerHTML = 'Keine Gassensoren gefunden<small>Die Box empfängt keinen Sensor.</small>';
+    if (un[0] && un[1]) reachEl.innerHTML = 'Noch keine Gassensoren gekoppelt<small>Tippe unten auf „Gassensoren jetzt koppeln“, die Box sucht dann deine Sensoren.</small>';
+    else if (miss.length === 2) reachEl.innerHTML = 'Keine Gassensoren gefunden<small>Die Box empfängt keinen Sensor.</small>';
     else if (!known.length) reachEl.innerHTML = 'Noch keine Füllstände<small>Die Sensoren melden sich nach dem Start der Box.</small>';
     else if (!r) reachEl.innerHTML = 'Verbrauch wird noch ermittelt<small>dafür braucht die App den Verlauf der letzten Tage</small>';
     else if (r.low) (reachEl.innerHTML = 'Reicht noch lange<small>kaum Verbrauch in den letzten Tagen</small>'), (reachTxt = 'reicht lange');
@@ -394,7 +428,8 @@
     }
     const pk = $('peekgas');
     pk.replaceChildren();
-    if (miss.length === 2) pk.append(el('span', { class: 'crit' }, 'Sensoren nicht gefunden'));
+    if (un[0] && un[1]) pk.append('Sensoren nicht gekoppelt');
+    else if (miss.length === 2) pk.append(el('span', { class: 'crit' }, 'Sensoren nicht gefunden'));
     else if (!known.length) pk.append('noch keine Werte');
     else [a, b].forEach((v, i) => {
       if (i) pk.append(' · ');
@@ -516,6 +551,11 @@
         want = null;
         setSync('ok');
       }
+      if (pairSeq && obj.cmd_seq === pairSeq) {
+        clearTimeout(pairTimer);
+        pairSeq = 0;
+        pairMsg = pairOk;
+      }
       if (cfgSeq && obj.cmd_seq === cfgSeq) {
         clearTimeout(cfgTimer);
         cfgSeq = 0;
@@ -524,6 +564,12 @@
         if ($('dlg-settings').open) renderSettings();
       }
       render();
+      if ($('dlg-pair').open) renderPair();
+    },
+    scan(obj) {
+      if (!obj || typeof obj !== 'object' || !Array.isArray(obj.list)) return;
+      box.scan = Object.assign(obj, { at: Date.now() });
+      if ($('dlg-pair').open) renderPair();
     },
     hist(obj) {
       if (obj && typeof obj === 'object') box.hist = obj;
@@ -560,7 +606,7 @@
       const dec = new TextDecoder();
       c.on('connect', () => {
         this.h.conn('up');
-        c.subscribe(['status', 'state', 'hist'].map((t) => this.base + t), { qos: 1 });
+        c.subscribe(['status', 'state', 'hist', 'scan'].map((t) => this.base + t), { qos: 1 });
       });
       c.on('reconnect', () => this.h.conn('connecting'));
       c.on('offline', () => this.h.conn('down'));
@@ -575,7 +621,7 @@
         const sub = topic.slice(this.base.length);
         const txt = dec.decode(payload);
         if (sub === 'status') return this.h.status(txt.trim());
-        if (sub !== 'state' && sub !== 'hist') return;
+        if (sub !== 'state' && sub !== 'hist' && sub !== 'scan') return;
         if (!txt) return; // cleared retained message
         try {
           this.h[sub](JSON.parse(txt));
@@ -606,9 +652,9 @@
       this.cut = null;
       const now = Math.floor(Date.now() / 1000);
       this.s = {
-        dev: 'cozycab-demo', var: 'V1.A', fw: '4.0.0-demo', ts: now, cmd_seq: 0, rssi: -64,
-        gas_a: { level: 94, temp: 3.5, batt: 41, q: 3 },
-        gas_b: { level: 32, temp: 3.6, batt: 36, q: 3 },
+        dev: 'cozycab-demo', var: 'V2.A', fw: '4.0.0-demo', ts: now, cmd_seq: 0, rssi: -64, pair: 0, gas_src: 'levelcontrol',
+        gas_a: { mac: 'D8:B6:73:8A:E1:86', chk: 1, level: 94, temp: 3.5, batt: 41, q: 3 },
+        gas_b: { mac: '90:7B:C6:43:24:5C', chk: 1, level: 32, temp: 3.6, batt: 36, q: 3 },
         cfg: { n: '', ga: '', gb: '', act: 1 },
         truma: { cp_plus: 1, error: 0, err_code: 0, status: 3, room: 14.2, room_set: 21, room_on: 1, water: 38.5, water_set: 40, water_on: 1, fan: 1, lin_fault: 0 },
       };
@@ -651,6 +697,10 @@
     }
     sendCmd(cmd) {
       if (this.off) return false;
+      if (cmd.pair) {
+        setTimeout(() => this.pair(cmd), 600);
+        return true;
+      }
       if (cmd.set) {
         setTimeout(() => {
           Object.assign(this.s.cfg, cmd.set);
@@ -692,13 +742,62 @@
       this.hist.gas_b = this.hist.gas_b.map((v, i) => +((low ? 54 : 74) - (42 * i) / 71).toFixed(1));
       this.emit();
     }
+    // demo pairing: four LevelControls nearby, the first two belong to this camper
+    pair(cmd) {
+      const p = cmd.pair;
+      const near = [
+        { mac: 'D8:B6:73:8A:E1:86', name: 'TLC 1 vo', rssi: -58, lvl: 94 },
+        { mac: '90:7B:C6:43:24:5C', name: 'TLC2 Hin', rssi: -63, lvl: 32 },
+        { mac: 'C4:5A:11:7E:02:9B', name: 'Alugas 11kg', rssi: -84, lvl: 61 },
+        { mac: 'F0:1D:22:93:AA:10', name: '', rssi: -93, lvl: 15 },
+      ];
+      const slotOf = (m) => (m === this.s.gas_a.mac ? 'a' : m === this.s.gas_b.mac ? 'b' : null);
+      const report = (done) => {
+        const n = done ? near.length : Math.min(near.length, 1 + Math.floor((Date.now() - this.scanAt) / 2500));
+        const list = near.slice(0, n).map((c) => ({ mac: c.mac, name: c.name, rssi: c.rssi, max: c.rssi + 4, seen: 3, age: 1, slot: slotOf(c.mac) }));
+        this.h.scan({ src: 'levelcontrol', left: done ? 0 : this.s.pair, done: done ? 1 : 0, list });
+      };
+      const end = () => {
+        clearInterval(this.scanIv);
+        this.s.pair = 0;
+        report(true);
+        this.emit();
+      };
+      if (p.scan) {
+        clearInterval(this.scanIv);
+        this.scanAt = Date.now();
+        this.s.pair = 20; // demo: a short search
+        this.scanIv = setInterval(() => {
+          this.s.pair = Math.max(0, this.s.pair - 2);
+          if (this.s.pair === 0) end();
+          else report(false);
+        }, 2000);
+      } else if (p.stop) {
+        if (this.s.pair) end();
+      } else {
+        ['a', 'b'].forEach((k) => {
+          if (!(k in p)) return;
+          const g = k === 'a' ? 'gas_a' : 'gas_b';
+          const c = near.find((x) => x.mac === p[k]);
+          this.s[g] = { mac: p[k] || null, chk: null, level: null, temp: null, batt: null, q: null };
+          // the box reads a newly paired sensor within a few seconds
+          if (c) setTimeout(() => {
+            if (this.s[g].mac !== c.mac) return;
+            Object.assign(this.s[g], { chk: 1, level: c.lvl, temp: 3.5, batt: 40, q: 3 });
+            this.emit();
+          }, 3000);
+        });
+      }
+      this.s.cmd_seq = cmd.seq;
+      this.emit();
+    }
     // demo: box online, but heater and gas sensors unplugged
     setCut(on) {
       if (on && !this.cut) {
         this.cut = { a: this.s.gas_a, b: this.s.gas_b, cp: this.s.truma.cp_plus };
         const none = { level: null, temp: null, batt: null, q: null };
-        this.s.gas_a = Object.assign({}, none);
-        this.s.gas_b = Object.assign({}, none);
+        this.s.gas_a = Object.assign({}, this.s.gas_a, none);
+        this.s.gas_b = Object.assign({}, this.s.gas_b, none);
         this.s.truma.cp_plus = 0;
       } else if (!on && this.cut) {
         this.s.gas_a = this.cut.a;
@@ -711,6 +810,7 @@
     wake() {}
     stop() {
       clearInterval(this.iv);
+      clearInterval(this.scanIv);
     }
   }
 
@@ -718,7 +818,9 @@
   function resetBox() {
     if (link) link.stop();
     link = null;
-    Object.assign(box, { conn: 'idle', status: null, state: null, hist: null, seenAt: 0 });
+    Object.assign(box, { conn: 'idle', status: null, state: null, hist: null, scan: null, seenAt: 0 });
+    pairSeq = 0;
+    pairMsg = '';
     want = null;
     pendSeq = 0;
     clearTimeout(sendTimer);
@@ -993,6 +1095,7 @@
           ['WLAN-Signal', num(s.rssi) != null ? s.rssi + ' dBm' : '–'],
           ['CP plus', t.cp_plus === 1 ? 'erkannt' : t.cp_plus === 0 ? 'nicht erkannt' : '–'],
         ];
+    if (canPair()) rows.push(['Gassensoren', pairedMacs().filter(Boolean).length + ' von 2 gekoppelt']);
     kvList($('s-info'), rows);
     $('s-demo').hidden = mode !== 'demo';
     $('s-remove').hidden = mode === 'demo' || !cfg;
@@ -1060,6 +1163,157 @@
     cfg = null;
     store.del(K_CFG);
     toSetup();
+  });
+
+
+  // ---------- gas sensor pairing sheet ----------
+  function sendPair(obj, busy, ok) {
+    if (!boxOnline() || !link) {
+      pairMsg = 'Box nicht erreichbar, nichts gesendet.';
+      return renderPair();
+    }
+    const seq = Date.now();
+    if (!link.sendCmd({ seq, pair: obj, src: 'app' })) {
+      pairMsg = 'Senden fehlgeschlagen, bitte erneut versuchen.';
+      return renderPair();
+    }
+    pairSeq = seq;
+    pairMsg = busy;
+    pairOk = ok;
+    clearTimeout(pairTimer);
+    pairTimer = setTimeout(() => {
+      pairSeq = 0;
+      pairMsg = 'Nicht bestätigt, bitte erneut versuchen.';
+      renderPair();
+    }, 30000);
+    renderPair();
+  }
+  function startSearch() {
+    pairMore = false;
+    box.scan = { list: [], left: 180, done: 0, at: Date.now() };
+    sendPair({ scan: 180 }, 'Suche wird gestartet …', '');
+  }
+  // put sensor <mac> on bottle i (0/1); a sensor already on the other bottle swaps places
+  function assign(i, mac) {
+    const cur = pairedMacs();
+    const nm = gasNames();
+    const k = i === 0 ? 'a' : 'b';
+    const o = i === 0 ? 'b' : 'a';
+    if (cur[i] === mac) return sendPair({ [k]: '' }, 'Wird entfernt …', `Sensor von „${nm[i]}“ entfernt.`);
+    const obj = { [k]: mac };
+    if (cur[1 - i] === mac) obj[o] = cur[i] || '';
+    sendPair(obj, 'Wird in der Box gespeichert …', `Gespeichert. Die Box liest „${nm[i]}“ gleich aus.`);
+  }
+  const candName = (c) => (c && c.name ? c.name : 'Sensor ohne Namen');
+  function renderPair() {
+    const nm = gasNames();
+    const cur = pairedMacs();
+    const s = box.state || {};
+    const list = (box.scan && box.scan.list) || [];
+    const byMac = Object.fromEntries(list.map((c) => [c.mac, c]));
+    const busy = !!pairSeq;
+    // current assignment
+    const slots = $('pair-slots');
+    slots.replaceChildren();
+    [s.gas_a || {}, s.gas_b || {}].forEach((g, i) => {
+      const row = el('div', { class: 'pair-slot' });
+      const t = el('div');
+      t.append(el('b', {}, 'Flasche „' + nm[i] + '“'));
+      let txt = 'nicht gekoppelt';
+      if (cur[i]) {
+        const c = byMac[cur[i]];
+        txt = (c && c.name ? c.name + ' · ' : '') + cur[i];
+        if (g.chk === 0) txt += ' · passt nicht, ist das ein LevelControl?';
+        else if (num(g.level) != null) txt += ` · ${Math.round(g.level)}\u00a0%`;
+        else txt += ' · wird ausgelesen …';
+      }
+      t.append(el('span', {}, txt));
+      row.append(t);
+      if (cur[i]) {
+        const b = el('button', { type: 'button' }, 'Entfernen');
+        b.disabled = busy;
+        b.addEventListener('click', () => assign(i, cur[i]));
+        row.append(b);
+      }
+      slots.append(row);
+    });
+    // search status
+    const run = searching() || num(s.pair) > 0;
+    const st = $('pair-status');
+    st.classList.toggle('busy', run);
+    const left = scanLeft() || num(s.pair) || 0;
+    const strong = list.filter((c) => c.rssi >= WEAK_RSSI || c.slot);
+    let stTxt;
+    if (run) stTxt = `Suche läuft … noch ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} Min. · ${list.length ? list.length + ' gefunden' : 'noch nichts gefunden'}`;
+    else if (!box.scan) stTxt = 'Noch keine Suche.';
+    else if (!list.length) stTxt = 'Suche beendet: keine Sensoren gefunden. Sind sie montiert, die Batterien in Ordnung und die Box nicht zu weit weg?';
+    else stTxt = `Suche beendet · ${list.length} ${list.length === 1 ? 'Sensor' : 'Sensoren'} gefunden`;
+    $('pair-status-txt').textContent = stTxt;
+    // candidates, strongest first (the box already sorts them)
+    // a suggestion whose two sensors are already paired (in any order) is not shown again
+    let sug = pairSuggestion(list);
+    if (sug && sug.every((m) => cur.includes(m))) sug = null;
+    const shown = pairMore ? list : strong;
+    const box_ = $('pair-list');
+    box_.replaceChildren();
+    shown.forEach((c) => {
+      const isSug = !!sug && sug.includes(c.mac);
+      const card = el('div', { class: 'cand' + (isSug ? ' sug' : '') });
+      const h = el('div', { class: 'cand-h' });
+      const t = el('div');
+      t.append(el('b', {}, candName(c)), el('small', {}, c.mac));
+      const sig = el('span', { class: 'sig', 'aria-label': 'Signal ' + sigText(c.rssi) });
+      const bars = sigBars(c.rssi);
+      const bw = el('span', { class: 'bars', 'aria-hidden': 'true' });
+      [5, 8, 11, 14].forEach((hgt, k) => bw.append(el('i', { class: k < bars ? 'on' : '', style: `height:${hgt}px` })));
+      sig.append(bw, document.createTextNode(sigText(c.rssi)));
+      h.append(t, sig);
+      card.append(h);
+      const tags = el('div', { class: 'tags' });
+      if (isSug) tags.append(el('span', { class: 'flag use' }, 'Vorschlag für „' + nm[sug.indexOf(c.mac)] + '“'));
+      if (c.age > 60) tags.append(el('span', { class: 'flag' }, 'zuletzt vor ' + Math.round(c.age / 60) + ' Min.'));
+      if (tags.childNodes.length) card.append(tags);
+      const two = el('div', { class: 'two' });
+      [0, 1].forEach((i) => {
+        const b = el('button', { class: 'btn', type: 'button', 'aria-pressed': String(cur[i] === c.mac) }, nm[i]);
+        b.disabled = busy;
+        b.addEventListener('click', () => assign(i, c.mac));
+        two.append(b);
+      });
+      card.append(two);
+      box_.append(card);
+    });
+    const hidden = list.length - strong.length;
+    $('pair-more').hidden = hidden <= 0;
+    $('pair-more').textContent = pairMore ? 'Schwache Signale ausblenden' : `${hidden} ${hidden === 1 ? 'weiterer Sensor' : 'weitere Sensoren'} mit schwachem Signal anzeigen`;
+    $('pair-sug').hidden = !sug;
+    $('pair-sug').disabled = busy;
+    $('pair-again').disabled = busy || run;
+    $('pair-msg').textContent = pairMsg;
+  }
+  let pairTick = null;
+  $('btn-pair').addEventListener('click', () => {
+    pairMsg = '';
+    renderPair();
+    $('dlg-pair').showModal();
+    if (!searching() && !(num((box.state || {}).pair) > 0)) startSearch();
+    clearInterval(pairTick);
+    pairTick = setInterval(renderPair, 1000);
+  });
+  $('dlg-pair').addEventListener('close', () => {
+    clearInterval(pairTick);
+    // leaving the sheet ends a running search, so the box goes back to reading the sensors
+    if ((searching() || num((box.state || {}).pair) > 0) && link && boxOnline()) link.sendCmd({ seq: Date.now(), pair: { stop: 1 }, src: 'app' });
+  });
+  $('pair-again').addEventListener('click', startSearch);
+  $('pair-done').addEventListener('click', () => $('dlg-pair').close());
+  $('pair-more').addEventListener('click', () => {
+    pairMore = !pairMore;
+    renderPair();
+  });
+  $('pair-sug').addEventListener('click', () => {
+    const sug = pairSuggestion((box.scan && box.scan.list) || []);
+    if (sug) sendPair({ a: sug[0], b: sug[1] }, 'Wird in der Box gespeichert …', 'Gespeichert. Die Box liest beide Sensoren gleich aus.');
   });
 
   // refresh "vor X Min." and staleness; reconnect when the app comes back to the front
