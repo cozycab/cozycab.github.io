@@ -23,5 +23,5 @@ Nach ca. 1 Minute ist es live; Handys holen die neue Version beim nächsten Öff
 HTTPS ist Pflicht (Kamera, Service Worker) und bei Pages automatisch an.
 
 ## Noch offen
-- Ende-zu-Ende-Test mit echtem Broker (HiveMQ) + Schreibtisch-ESP32 mit Baustein „A“.
+- Ende-zu-Ende-Test mit echtem Broker (EMQX Cloud) + Schreibtisch-ESP32 mit Baustein „A“.
 - Push-Warnungen bei geschlossener App (braucht Zusatzdienst).
