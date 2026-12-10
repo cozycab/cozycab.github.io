@@ -159,6 +159,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .bname{font-weight:600;font-size:14px;margin-top:6px}
 .kg{font-size:13px;color:var(--dim)}
 .flag{display:inline-block;margin-top:5px;font:600 12px var(--f-body);padding:2px 8px;border-radius:99px;background:var(--glass);white-space:nowrap}
+.flag.use{color:var(--brand)}
 .flag.low{color:var(--warn-text)} .flag.crit{color:var(--bad-text)}
 .facts{display:grid;gap:8px;margin:0;font-size:14px}
 .facts div{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px dashed var(--line)}
@@ -330,6 +331,11 @@ dialog.sheet::backdrop{background:var(--scrim)}
         <p class="label">Gasvorrat</p>
         <p class="reach" id="reach">–</p>
         <div class="bottles" id="bottles"></div>
+        <div id="gas-act-box" hidden>
+          <p class="row-l">Flasche in Benutzung</p>
+          <div class="seg two" id="gas-act" role="group" aria-label="Flasche in Benutzung"><button data-v="0" aria-pressed="false">Links</button><button data-v="1" aria-pressed="false">Rechts</button></div>
+          <p class="hint" id="gas-act-msg"></p>
+        </div>
       </div>
       <div class="card">
         <dl class="facts" id="gasfacts"></dl>
@@ -356,7 +362,7 @@ dialog.sheet::backdrop{background:var(--scrim)}
     <div class="field"><label for="s-name">Name des Campers</label><input id="s-name" maxlength="30"></div>
     <div class="field" id="s-gas-names"><label for="s-ga">Namen der Gasflaschen</label>
       <div class="pair"><input id="s-ga" maxlength="14" placeholder="Links" aria-label="Name der ersten Flasche"><input id="s-gb" maxlength="14" placeholder="Rechts" aria-label="Name der zweiten Flasche"></div>
-      <p class="hint">z. B. „vorne“ und „hinten“. Gilt auf diesem Handy.</p></div>
+      <p class="hint" id="s-cfg-msg"></p></div>
     <div>
       <p class="row-l">Darstellung</p>
       <div class="seg three" id="s-theme" role="group" aria-label="Darstellung">

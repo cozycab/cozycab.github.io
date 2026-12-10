@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.1.3';
+  const APP_VERSION = '1.2.0';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -101,6 +101,11 @@
   const box = { conn: 'idle', status: null, state: null, hist: null, seenAt: 0 };
   let want = null; // locally chosen heater state while a command is on its way
   let pendSeq = 0;
+  // box settings (camper name, bottle names, active bottle) live in the box, shared by all phones
+  let wantCfg = null;
+  let cfgSeq = 0;
+  let cfgTimer = null;
+  let cfgMsg = null; // null | 'busy' | 'ok' | error text
   let sendTimer = null;
   let ackTimer = null;
   let sync = { kind: 'idle', at: 0 };
@@ -136,11 +141,14 @@
   }
   const ui = () => want || reported();
 
-  // bottle names: set by the user per phone (Settings), default left/right
-  const gasNames = () => [
-    (mode !== 'demo' && cfg && cfg.ga) || 'Links',
-    (mode !== 'demo' && cfg && cfg.gb) || 'Rechts',
-  ];
+  // settings reported by the box (state.cfg), overlaid with a change that is on its way
+  const hasBoxCfg = () => !!(box.state && box.state.cfg && typeof box.state.cfg === 'object');
+  const boxCfg = () => Object.assign({}, hasBoxCfg() ? box.state.cfg : {}, wantCfg || {});
+  const gasNames = () => {
+    const c = boxCfg();
+    return [c.ga || 'Links', c.gb || 'Rechts'];
+  };
+  const activeGas = () => (hasBoxCfg() ? (num(boxCfg().act) === 1 ? 1 : 0) : null);
   const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const level = (p) => (p == null ? 'none' : p <= 20 ? 'crit' : p <= 40 ? 'low' : 'ok');
   function gasLevels() {
@@ -182,7 +190,7 @@
   }
 
   // ---------- rendering ----------
-  const displayName = () => (mode === 'demo' ? 'Demo-Camper' : (cfg && cfg.n) || 'Mein Camper');
+  const displayName = () => boxCfg().n || (mode === 'demo' ? 'Demo-Camper' : (cfg && cfg.n) || 'Mein Camper');
   function showScreen(which) {
     const main = which === 'main';
     $('setup').hidden = main;
@@ -326,7 +334,7 @@
     host.firstElementChild.setAttribute('aria-label', label);
   }
 
-  function bottle(id, name, pct) {
+  function bottle(id, name, pct, inUse) {
     const lv = level(pct);
     const col = lv === 'crit' ? 'var(--bad)' : lv === 'low' ? 'var(--warn)' : 'var(--ok)';
     const p = pct == null ? 0 : Math.max(0, Math.min(100, pct));
@@ -352,13 +360,20 @@
     const aria = pct == null ? `Flasche ${name}: kein Messwert` : `Flasche ${name}: ${r} Prozent, ca. ${kg} Kilo`;
     return `<div class="bottle" role="group" aria-label="${aria}">${svg}
       <div><div class="pct" style="color:${txtCol}">${pct == null ? '–' : r}<small>&nbsp;%</small></div>
-      <div class="bname">${name}</div><div class="kg">${pct == null ? 'Füllstand unbekannt' : `ca.&nbsp;${kg}&nbsp;kg von&nbsp;${prefs.kg}`}</div>${flag}</div></div>`;
+      <div class="bname">${name}</div>${inUse ? '<span class="flag use">in Benutzung</span>' : ''}<div class="kg">${pct == null ? 'Füllstand unbekannt' : `ca.&nbsp;${kg}&nbsp;kg von&nbsp;${prefs.kg}`}</div>${flag}</div></div>`;
   }
 
   function renderGas() {
     const [a, b] = gasLevels();
     const nm = gasNames();
-    $('bottles').innerHTML = bottle('l', nm[0], a) + bottle('r', nm[1], b);
+    const act = activeGas();
+    $('bottles').innerHTML = bottle('l', nm[0], a, act === 0) + bottle('r', nm[1], b, act === 1);
+    $('gas-act-box').hidden = act == null;
+    document.querySelectorAll('#gas-act button').forEach((btn) => {
+      btn.textContent = nm[+btn.dataset.v];
+      btn.setAttribute('aria-pressed', String(act === +btn.dataset.v));
+    });
+    $('gas-act-msg').textContent = cfgText('Zum Umschalten antippen, z. B. nach dem Flaschenwechsel.');
     const known = [a, b].filter((v) => v != null);
     const minG = known.length ? Math.min(...known) : null;
     const miss = gasMissing();
@@ -450,6 +465,37 @@
     render();
   }
 
+  function cfgText(idle) {
+    if (cfgMsg === 'busy') return 'Wird in der Box gespeichert …';
+    if (cfgMsg === 'ok') return 'In der Box gespeichert, gilt für alle Handys.';
+    return cfgMsg || idle;
+  }
+  function sendSet(obj) {
+    if (!boxOnline() || !link) {
+      cfgMsg = 'Box nicht erreichbar, nichts gespeichert.';
+      return render();
+    }
+    const seq = Date.now();
+    wantCfg = Object.assign({}, wantCfg, obj);
+    cfgSeq = seq;
+    cfgMsg = 'busy';
+    clearTimeout(cfgTimer);
+    if (!link.sendCmd({ seq, set: obj, src: 'app' })) {
+      wantCfg = null;
+      cfgSeq = 0;
+      cfgMsg = 'Senden fehlgeschlagen, bitte erneut versuchen.';
+      return render();
+    }
+    cfgTimer = setTimeout(() => {
+      wantCfg = null;
+      cfgSeq = 0;
+      cfgMsg = 'Nicht bestätigt, bitte erneut versuchen.';
+      render();
+      if ($('dlg-settings').open) renderSettings();
+    }, ACK_TIMEOUT);
+    render();
+  }
+
   // ---------- link callbacks (shared by MQTT and demo) ----------
   const handler = {
     conn(c) {
@@ -469,6 +515,13 @@
         pendSeq = 0;
         want = null;
         setSync('ok');
+      }
+      if (cfgSeq && obj.cmd_seq === cfgSeq) {
+        clearTimeout(cfgTimer);
+        cfgSeq = 0;
+        wantCfg = null;
+        cfgMsg = 'ok';
+        if ($('dlg-settings').open) renderSettings();
       }
       render();
     },
@@ -556,6 +609,7 @@
         dev: 'cozycab-demo', var: 'V1.A', fw: '4.0.0-demo', ts: now, cmd_seq: 0, rssi: -64,
         gas_a: { level: 94, temp: 3.5, batt: 41, q: 3 },
         gas_b: { level: 32, temp: 3.6, batt: 36, q: 3 },
+        cfg: { n: '', ga: '', gb: '', act: 1 },
         truma: { cp_plus: 1, error: 0, err_code: 0, status: 3, room: 14.2, room_set: 21, room_on: 1, water: 38.5, water_set: 40, water_on: 1, fan: 1, lin_fault: 0 },
       };
       // 24 h interior: cold night, heating switched on 2 h ago
@@ -597,6 +651,14 @@
     }
     sendCmd(cmd) {
       if (this.off) return false;
+      if (cmd.set) {
+        setTimeout(() => {
+          Object.assign(this.s.cfg, cmd.set);
+          this.s.cmd_seq = cmd.seq;
+          this.emit();
+        }, 700);
+        return true;
+      }
       // the CP plus confirms after a moment, the state follows with cmd_seq
       setTimeout(() => {
         if (this.off) return;
@@ -739,8 +801,6 @@
     $('dlg-import').showModal();
   }
   function applyCfg(c) {
-    // re-scanning the same box keeps the bottle names chosen on this phone
-    if (cfg && cfg.id === c.id) ['ga', 'gb'].forEach((k) => cfg[k] && !c[k] && (c[k] = cfg[k]));
     cfg = c;
     store.set(K_CFG, cfg);
     startLive();
@@ -909,11 +969,15 @@
 
   // settings sheet
   function renderSettings() {
-    $('s-name').value = (cfg && cfg.n) || '';
-    $('s-name').parentElement.hidden = mode === 'demo';
-    $('s-ga').value = (cfg && cfg.ga) || '';
-    $('s-gb').value = (cfg && cfg.gb) || '';
-    $('s-gas-names').hidden = mode === 'demo';
+    const bc = boxCfg();
+    const ok = hasBoxCfg();
+    $('s-name').value = bc.n || (mode === 'demo' ? '' : (cfg && cfg.n) || '');
+    $('s-ga').value = bc.ga || '';
+    $('s-gb').value = bc.gb || '';
+    ['s-name', 's-ga', 's-gb'].forEach((f) => ($(f).disabled = !ok));
+    $('s-cfg-msg').textContent = ok
+      ? cfgText('Name und Flaschennamen werden in der Box gespeichert und gelten für alle Handys.')
+      : 'Ändern geht, sobald die Box verbunden ist.';
     document.querySelectorAll('#s-kg button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.v === prefs.kg)));
     document.querySelectorAll('#s-theme button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === prefs.theme)));
     const s = box.state || {};
@@ -944,22 +1008,18 @@
     renderSettings();
     $('dlg-settings').showModal();
   });
-  [['s-ga', 'ga'], ['s-gb', 'gb']].forEach(([f, k]) =>
+  [['s-name', 'n', 30], ['s-ga', 'ga', 14], ['s-gb', 'gb', 14]].forEach(([f, k, max]) =>
     $(f).addEventListener('change', () => {
-      if (!cfg) return;
-      const v = $(f).value.trim().slice(0, 14);
-      if (v) cfg[k] = v;
-      else delete cfg[k];
-      store.set(K_CFG, cfg);
-      render();
+      sendSet({ [k]: $(f).value.trim().slice(0, max) });
+      renderSettings();
     }),
   );
-  $('s-name').addEventListener('change', () => {
-    if (!cfg) return;
-    cfg.n = $('s-name').value.trim().slice(0, 30);
-    store.set(K_CFG, cfg);
-    render();
-  });
+  document.querySelectorAll('#gas-act button').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      if (activeGas() === +btn.dataset.v) return;
+      sendSet({ act: +btn.dataset.v });
+    }),
+  );
   document.querySelectorAll('#s-kg button').forEach((b) =>
     b.addEventListener('click', () => {
       prefs.kg = +b.dataset.v;
