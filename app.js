@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.1.2';
+  const APP_VERSION = '1.1.3';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -136,6 +136,12 @@
   }
   const ui = () => want || reported();
 
+  // bottle names: set by the user per phone (Settings), default left/right
+  const gasNames = () => [
+    (mode !== 'demo' && cfg && cfg.ga) || 'Links',
+    (mode !== 'demo' && cfg && cfg.gb) || 'Rechts',
+  ];
+  const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const level = (p) => (p == null ? 'none' : p <= 20 ? 'crit' : p <= 40 ? 'low' : 'ok');
   function gasLevels() {
     const s = box.state || {};
@@ -148,7 +154,8 @@
     const up = num(box.state.uptime);
     if (up != null && up < GAS_GRACE_S) return [];
     const [a, b] = gasLevels();
-    return [['linke', a], ['rechte', b]].filter(([, v]) => v == null).map(([n]) => n);
+    const nm = gasNames();
+    return [[nm[0], a], [nm[1], b]].filter(([, v]) => v == null).map(([n]) => n);
   }
   // desk test firmware: the Truma values are simulated by the box itself
   const simulated = () => !!(box.state && box.state.sim === 1);
@@ -228,11 +235,12 @@
     if (forGas && box.state) {
       const miss = gasMissing();
       if (miss.length === 2) out.push(banner('bad', 'Keine Gassensoren gefunden.', 'Die Box empfängt keinen Sensor. Sind die Sensoren montiert, nah genug an der Box und die Batterien in Ordnung?'));
-      else if (miss.length) out.push(banner('warn', 'Der ' + miss[0] + ' Gassensor meldet sich nicht.', 'Ist er montiert, nah genug an der Box und die Batterie in Ordnung?'));
+      else if (miss.length) out.push(banner('warn', 'Gassensor „' + miss[0] + '“ meldet sich nicht.', 'Ist er montiert, nah genug an der Box und die Batterie in Ordnung?'));
       const [a, b] = gasLevels();
-      const crit = [['linke', a], ['rechte', b]].filter(([, v]) => level(v) === 'crit').map(([n]) => n);
+      const nm = gasNames();
+      const crit = [[nm[0], a], [nm[1], b]].filter(([, v]) => level(v) === 'crit').map(([n]) => n);
       if (crit.length === 2) out.push(banner('bad', 'Beide Flaschen fast leer.', 'Bitte bald Gas besorgen.'));
-      else if (crit.length) out.push(banner('bad', 'Die ' + crit[0] + ' Flasche ist fast leer.', 'Bitte bald wechseln.'));
+      else if (crit.length) out.push(banner('bad', 'Flasche „' + crit[0] + '“ ist fast leer.', 'Bitte bald wechseln.'));
     }
     return out;
   }
@@ -340,6 +348,7 @@
     const kg = ((prefs.kg * p) / 100).toFixed(1).replace('.', ',');
     const flag = lv === 'crit' ? '<span class="flag crit">fast leer</span>' : lv === 'low' ? '<span class="flag low">wird knapp</span>' : lv === 'none' ? '<span class="flag">kein Signal</span>' : '';
     const txtCol = lv === 'crit' ? 'var(--bad-text)' : lv === 'low' ? 'var(--warn-text)' : lv === 'none' ? 'var(--faint)' : 'var(--fg)';
+    name = esc(name);
     const aria = pct == null ? `Flasche ${name}: kein Messwert` : `Flasche ${name}: ${r} Prozent, ca. ${kg} Kilo`;
     return `<div class="bottle" role="group" aria-label="${aria}">${svg}
       <div><div class="pct" style="color:${txtCol}">${pct == null ? '–' : r}<small>&nbsp;%</small></div>
@@ -348,7 +357,8 @@
 
   function renderGas() {
     const [a, b] = gasLevels();
-    $('bottles').innerHTML = bottle('l', 'Links', a) + bottle('r', 'Rechts', b);
+    const nm = gasNames();
+    $('bottles').innerHTML = bottle('l', nm[0], a) + bottle('r', nm[1], b);
     const known = [a, b].filter((v) => v != null);
     const minG = known.length ? Math.min(...known) : null;
     const miss = gasMissing();
@@ -375,8 +385,8 @@
       if (i) pk.append(' · ');
       pk.append(el('span', { class: level(v) === 'crit' || level(v) === 'low' ? level(v) : '' }, v == null ? '–' : Math.round(v) + ' %'));
     });
-    const critSide = [['links', a], ['rechts', b]].filter(([, v]) => level(v) === 'crit').map(([n]) => n);
-    if (miss.length === 1) pk.append(el('span', { class: 'low' }, ' · Sensor ' + (miss[0] === 'linke' ? 'links' : 'rechts') + ' fehlt'));
+    const critSide = [[nm[0], a], [nm[1], b]].filter(([, v]) => level(v) === 'crit').map(([n]) => n);
+    if (miss.length === 1) pk.append(el('span', { class: 'low' }, ' · Sensor ' + miss[0] + ' fehlt'));
     else if (critSide.length) pk.append(el('span', { class: 'crit' }, ' · ' + (critSide.length === 2 ? 'beide' : critSide[0]) + ' fast leer'));
     else if (reachTxt) pk.append(' · ' + reachTxt);
 
@@ -386,8 +396,8 @@
     const temps = [num(ga.temp), num(gb.temp)].filter((v) => v != null);
     const rows = [];
     if (temps.length) rows.push(['Gaskasten-Temperatur', de1(temps.reduce((x, y) => x + y, 0) / temps.length) + ' °C']);
-    if (num(ga.batt) != null) rows.push(['Sensor-Batterie links', Math.round(ga.batt) + ' %']);
-    if (num(gb.batt) != null) rows.push(['Sensor-Batterie rechts', Math.round(gb.batt) + ' %']);
+    if (num(ga.batt) != null) rows.push(['Sensor-Batterie ' + nm[0], Math.round(ga.batt) + ' %']);
+    if (num(gb.batt) != null) rows.push(['Sensor-Batterie ' + nm[1], Math.round(gb.batt) + ' %']);
     rows.push(['Letzte Messung', box.state ? hhmm(lastSeen()) + ' Uhr' : '–']);
     kvList($('gasfacts'), rows);
   }
@@ -729,6 +739,8 @@
     $('dlg-import').showModal();
   }
   function applyCfg(c) {
+    // re-scanning the same box keeps the bottle names chosen on this phone
+    if (cfg && cfg.id === c.id) ['ga', 'gb'].forEach((k) => cfg[k] && !c[k] && (c[k] = cfg[k]));
     cfg = c;
     store.set(K_CFG, cfg);
     startLive();
@@ -899,6 +911,9 @@
   function renderSettings() {
     $('s-name').value = (cfg && cfg.n) || '';
     $('s-name').parentElement.hidden = mode === 'demo';
+    $('s-ga').value = (cfg && cfg.ga) || '';
+    $('s-gb').value = (cfg && cfg.gb) || '';
+    $('s-gas-names').hidden = mode === 'demo';
     document.querySelectorAll('#s-kg button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.v === prefs.kg)));
     document.querySelectorAll('#s-theme button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === prefs.theme)));
     const s = box.state || {};
@@ -929,6 +944,16 @@
     renderSettings();
     $('dlg-settings').showModal();
   });
+  [['s-ga', 'ga'], ['s-gb', 'gb']].forEach(([f, k]) =>
+    $(f).addEventListener('change', () => {
+      if (!cfg) return;
+      const v = $(f).value.trim().slice(0, 14);
+      if (v) cfg[k] = v;
+      else delete cfg[k];
+      store.set(K_CFG, cfg);
+      render();
+    }),
+  );
   $('s-name').addEventListener('change', () => {
     if (!cfg) return;
     cfg.n = $('s-name').value.trim().slice(0, 30);
