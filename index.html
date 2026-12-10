@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>COZYCAB</title>
+<meta name="description" content="Heizung und Gas im Camper aus der Ferne">
+<meta name="theme-color" content="#f7f9fb" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121921" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="COZYCAB">
+<script>
+  // apply the chosen theme before first paint (no flash); 'auto' follows the system setting
+  try {
+    const t = (JSON.parse(localStorage.getItem('cozycab.prefs')) || {}).theme;
+    if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+  } catch (e) {}
+</script>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Outfit:wght@800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+/* Mobile-first PWA: two tabs (Heizung / Gas), bottom tab bar, settings and scanner as sheets.
+   Only theme tokens are used for colours, so light and dark mode both work. */
+:root{
+  --bg:#e9edf1; --app:#f7f9fb; --card:#ffffff; --line:#d3dbe3; --fg:#18222d; --dim:#4f5d6b; --faint:#667381;
+  --ember:#d9622b; --ember-text:#b34a17; --ember-soft:#fbe7dc; --ok:#1f9e83; --ok-text:#16775f; --warn:#c99312; --warn-text:#8f6400;
+  --bad:#cf4a42; --bad-text:#b2352e; --track:#b9c4cf; --glass:#eef2f6; --brand:#e1702f; --scrim:rgba(13,18,24,.45);
+  --primary-bg:#b34a17; --primary-fg:#ffffff; --seg-on:#ffffff;
+  --f-display:"Manrope",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-body:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-mono:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;
+  --f-logo:"Outfit",var(--f-display);
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0d1218; --app:#121921; --card:#19222c; --line:#2c3845; --fg:#e8edf2; --dim:#a7b4c1; --faint:#8a97a4;
+  --ember:#f08a4b; --ember-text:#f59a62; --ember-soft:#3a2418; --ok:#3fc9a8; --ok-text:#4fd4b3; --warn:#e5b43a; --warn-text:#ecc25a;
+  --bad:#ec6a60; --bad-text:#f08178; --track:#4a5866; --glass:#1f2934; --scrim:rgba(0,0,0,.6);
+  --primary-bg:#f08a4b; --primary-fg:#18222d; --seg-on:#3a4857; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0d1218; --app:#121921; --card:#19222c; --line:#2c3845; --fg:#e8edf2; --dim:#a7b4c1; --faint:#8a97a4;
+  --ember:#f08a4b; --ember-text:#f59a62; --ember-soft:#3a2418; --ok:#3fc9a8; --ok-text:#4fd4b3; --warn:#e5b43a; --warn-text:#ecc25a;
+  --bad:#ec6a60; --bad-text:#f08178; --track:#4a5866; --glass:#1f2934; --scrim:rgba(0,0,0,.6);
+  --primary-bg:#f08a4b; --primary-fg:#18222d; --seg-on:#3a4857; color-scheme:dark}
+
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--f-body);line-height:1.45}
+button,input{font:inherit;color:inherit}
+button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none !important}
+:focus-visible{outline:2px solid var(--ember);outline-offset:2px}
+
+/* ---- shell: one centred phone-width column; on wide screens framed by side borders ---- */
+.app{position:relative;max-width:460px;min-height:100vh;min-height:100dvh;margin:0 auto;background:var(--app);display:flex;flex-direction:column}
+@media (min-width:600px){.app{border-left:1px solid var(--line);border-right:1px solid var(--line)}}
+.pad-x{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+
+.top{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:max(14px,env(safe-area-inset-top,0px));padding-bottom:10px}
+.van{display:flex;align-items:center;gap:10px;min-width:0}
+.van svg{flex:none}
+/* header shows the brand (final logo: "cozycab" in Outfit 800, "cab" orange); the camper name sits in the line below */
+.van h1{margin:0;font:800 24px/1.05 var(--f-logo);letter-spacing:-.01em;white-space:nowrap}
+.van h1 span,.setup .logo b span{color:var(--brand)}
+.van p{margin:2px 0 0;font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.van > div{min-width:0}
+.top-r{display:flex;align-items:center;gap:4px;flex:none}
+.pill{display:inline-flex;align-items:center;gap:6px;font:600 12.5px var(--f-body);padding:6px 10px;border-radius:99px;background:var(--glass);color:var(--dim);white-space:nowrap;max-width:44vw;overflow:hidden;text-overflow:ellipsis}
+.pill i{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none}
+.pill.warn i{background:var(--warn);animation:pulse 1s infinite}
+.pill.bad i{background:var(--bad)}
+.icon-btn{width:44px;height:44px;display:grid;place-items:center;border:0;background:transparent;border-radius:12px;cursor:pointer;color:var(--dim)}
+.icon-btn svg{width:24px;height:24px}
+
+.demo-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 10px;padding:8px 12px;border-radius:14px;background:var(--ember-soft);font-size:13px;color:var(--fg)}
+.demo-bar b{color:var(--ember-text)}
+.demo-bar button{border:0;background:transparent;color:var(--ember-text);font-weight:600;padding:8px 10px;min-height:44px;cursor:pointer;white-space:nowrap;border-radius:10px}
+
+.views{flex:1;padding-top:4px;padding-bottom:16px}
+.view{display:grid;gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px}
+.card-h{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.label{font:500 11.5px var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:0}
+
+/* summary line linking to the other tab */
+.peek{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;text-align:left;border:1px solid var(--line);background:var(--card);
+  border-radius:16px;padding:12px 14px;min-height:48px;cursor:pointer}
+.peek span{font-size:14px;min-width:0}
+.peek b{font-variant-numeric:tabular-nums}
+.peek .go{color:var(--faint);font-size:18px;flex:none}
+.low{color:var(--warn-text)} .crit{color:var(--bad-text)}
+
+/* banners: offline, waiting, CP plus missing, Truma error */
+.banner{display:flex;gap:10px;align-items:flex-start;background:var(--glass);border:1px solid var(--bad);border-radius:16px;padding:12px 14px;font-size:14px}
+.banner b{color:var(--bad-text)}
+.banner.warn{border-color:var(--warn)} .banner.warn b{color:var(--warn-text)}
+
+/* heater */
+.pw{display:flex;align-items:center;gap:10px;min-height:44px;border:0;background:transparent;cursor:pointer;padding:0 0 0 8px;font-weight:600;font-size:14px}
+.switch{position:relative;width:54px;height:32px;border-radius:99px;background:var(--track);flex:none;transition:background .2s}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#ffffff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .2s}
+.pw[aria-checked="true"] .switch{background:var(--ember)}
+.pw[aria-checked="true"] .switch::after{transform:translateX(22px)}
+.dial{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px;margin:2px 0 4px}
+.step{width:52px;height:52px;border-radius:16px;border:1px solid var(--line);background:var(--glass);font:600 26px/1 var(--f-display);cursor:pointer}
+.step:active{transform:scale(.96)}
+.set{text-align:center}
+.set .num{font:800 64px/1 var(--f-display);letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.set .num small{font-size:26px;font-weight:700;color:var(--dim);margin-left:2px}
+.set .cap{font-size:13.5px;color:var(--dim);margin-top:4px}
+.heat.off .set .num{color:var(--faint)}
+.room{text-align:center;font-size:14px;color:var(--dim);margin-bottom:12px}
+.room b{color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums}
+.chips{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}
+.chip{border:1px solid var(--line);background:transparent;border-radius:14px;padding:8px 4px;min-height:52px;cursor:pointer;line-height:1.2;font-size:13.5px;font-weight:600}
+.chip small{display:block;font:500 12px var(--f-mono);color:var(--dim);margin-top:2px}
+.chip[aria-pressed="true"]{background:var(--ember-soft);border-color:var(--ember)}
+.row-l{font-size:13.5px;color:var(--dim);margin:0 0 6px}
+.seg{display:grid;grid-template-columns:repeat(4,1fr);background:var(--glass);border-radius:14px;padding:4px;gap:4px}
+.seg.three{grid-template-columns:repeat(3,1fr)}
+.seg.two{grid-template-columns:repeat(2,1fr)}
+.seg button{border:0;background:transparent;color:var(--dim);border-radius:10px;padding:6px 2px;min-height:50px;font-weight:600;font-size:13.5px;cursor:pointer;line-height:1.15}
+.seg button small{display:block;font:500 11.5px var(--f-mono);color:var(--faint);margin-top:3px}
+.seg button[aria-pressed="true"]{background:var(--seg-on);color:var(--fg);box-shadow:0 1px 3px rgba(0,0,0,.18)}
+.stack{display:grid;gap:12px}
+.hint{font-size:12.5px;color:var(--faint);margin:6px 0 0}
+.locked .ctl button{opacity:.6;cursor:not-allowed}
+
+.sync{display:flex;align-items:center;justify-content:center;gap:8px;margin:-4px 0 14px;font-size:13.5px;color:var(--dim);text-align:center;min-height:20px}
+.sync .dot{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.sync.busy .dot{background:var(--warn);animation:pulse 1s infinite}
+.sync.err{color:var(--bad-text)} .sync.err .dot{background:var(--bad)}
+.sync.idle .dot{background:var(--track)}
+@keyframes pulse{50%{opacity:.3}}
+@media (prefers-reduced-motion:reduce){.sync.busy .dot,.pill.warn i{animation:none}.switch,.switch::after{transition:none}}
+
+/* chart */
+.now{font:700 15px var(--f-display);font-variant-numeric:tabular-nums}
+.chart svg{width:100%;height:auto;display:block}
+.empty{font-size:14px;color:var(--faint);margin:4px 0 0}
+
+/* gas */
+.reach{font:800 26px/1.15 var(--f-display);letter-spacing:-.01em;margin:8px 0 0}
+.reach small{display:block;font:500 14px var(--f-body);color:var(--dim);letter-spacing:0;margin-top:4px}
+.reach.soft{font-size:20px}
+.bottles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.bottle{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;border:1px solid var(--line);border-radius:16px;padding:12px 8px}
+.bottle svg{width:58px;height:auto}
+.pct{font:800 30px/1 var(--f-display);font-variant-numeric:tabular-nums}
+.pct small{font-size:15px;color:var(--dim);font-weight:600}
+.bname{font-weight:600;font-size:14px;margin-top:6px}
+.kg{font-size:13px;color:var(--dim)}
+.flag{display:inline-block;margin-top:5px;font:600 12px var(--f-body);padding:2px 8px;border-radius:99px;background:var(--glass);white-space:nowrap}
+.flag.low{color:var(--warn-text)} .flag.crit{color:var(--bad-text)}
+.facts{display:grid;gap:8px;margin:0;font-size:14px}
+.facts div{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px dashed var(--line)}
+.facts div:first-child{border-top:0;padding-top:0}
+.facts dt{color:var(--dim)} .facts dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere}
+
+/* bottom tab bar */
+.tabs{position:sticky;bottom:0;z-index:5;display:grid;grid-template-columns:1fr 1fr;background:var(--card);border-top:1px solid var(--line);
+  padding-top:6px;padding-bottom:calc(6px + env(safe-area-inset-bottom,0px))}
+.tab{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:56px;border:0;background:transparent;color:var(--dim);
+  font-weight:600;font-size:12.5px;cursor:pointer;border-radius:12px}
+.tab svg{width:24px;height:24px}
+.tab[aria-current="page"]{color:var(--ember-text)}
+.tab[aria-current="page"]::before{content:"";position:absolute;top:0;width:36px;height:3px;border-radius:0 0 3px 3px;background:var(--ember)}
+.tab .badge{position:absolute;top:8px;left:calc(50% + 8px);width:10px;height:10px;border-radius:50%;background:var(--bad);border:2px solid var(--card);display:none}
+.tab.alert .badge{display:block}
+
+/* ---- setup / welcome ---- */
+.setup{flex:1;display:flex;flex-direction:column;justify-content:center;gap:18px;padding-top:max(32px,env(safe-area-inset-top,0px));padding-bottom:max(32px,env(safe-area-inset-bottom,0px))}
+.setup .logo{display:flex;align-items:center;gap:12px}
+.setup .logo b{font:800 30px/1 var(--f-logo);letter-spacing:-.01em}
+.setup h2{margin:0;font:800 26px/1.2 var(--f-display);letter-spacing:-.015em;text-wrap:balance}
+.setup p{margin:0;color:var(--dim)}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:52px;border-radius:16px;border:1px solid var(--line);background:var(--card);font-weight:600;font-size:15px;cursor:pointer;padding:10px 14px;text-align:center}
+.btn.primary{background:var(--primary-bg);border-color:var(--primary-bg);color:var(--primary-fg)}
+.btn.danger{color:var(--bad-text)}
+.btn svg{width:22px;height:22px;flex:none}
+.btns{display:grid;gap:10px}
+details.manual{border:1px solid var(--line);border-radius:16px;background:var(--card);padding:0 14px}
+details.manual summary{min-height:48px;display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;font-weight:600;font-size:14px;color:var(--fg);list-style:none}
+details.manual summary::-webkit-details-marker{display:none}
+details.manual summary::after{content:"›";font-size:20px;color:var(--faint);transition:transform .2s}
+details.manual[open] summary::after{transform:rotate(90deg)}
+.form{display:grid;gap:12px;padding-bottom:14px}
+.field{display:grid;gap:4px}
+.field label{font-size:13px;color:var(--dim)}
+.field input{width:100%;min-height:46px;border:1px solid var(--line);border-radius:12px;background:var(--app);padding:10px 12px;font-size:16px}
+.err-msg{color:var(--bad-text);font-size:13.5px;margin:0}
+
+/* ---- sheets (dialog) ---- */
+dialog.sheet{border:0;padding:0;margin:auto auto 0;width:100%;max-width:460px;max-height:92dvh;background:var(--app);border-radius:22px 22px 0 0;box-shadow:0 -10px 40px -20px rgba(0,0,0,.4)}
+dialog.sheet::backdrop{background:var(--scrim)}
+@media (min-width:600px){dialog.sheet{margin:auto;border-radius:22px}}
+.sheet-in{display:grid;gap:14px;padding:18px max(16px,env(safe-area-inset-left,0px)) calc(18px + env(safe-area-inset-bottom,0px))}
+.sheet-h{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.sheet-h h2{margin:0;font:800 20px/1.2 var(--f-display)}
+.sheet p{margin:0}
+.scan-box{position:relative;border-radius:18px;overflow:hidden;background:#000000;aspect-ratio:1/1}
+.scan-box video{width:100%;height:100%;object-fit:cover;display:block}
+.scan-box .frame{position:absolute;inset:16%;border:3px solid var(--brand);border-radius:18px;box-shadow:0 0 0 999px rgba(0,0,0,.35)}
+.muted{color:var(--dim);font-size:14px}
+.kv{display:grid;gap:0;margin:0;font-size:14px}
+.kv div{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px dashed var(--line)}
+.kv div:first-child{border-top:0}
+.kv dt{color:var(--dim)} .kv dd{margin:0;font-weight:600;text-align:right;overflow-wrap:anywhere}
+.ver{font:500 11.5px var(--f-mono);color:var(--faint);text-align:center;margin:0}
+.demo-box{border:1px dashed var(--line);border-radius:16px;padding:12px}
+.demo-box .btn{min-height:46px;font-size:14px}
+.btn.danger-fill{background:var(--bad);border-color:var(--bad);color:var(--primary-fg)}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+
+  <!-- ===== Welcome / setup (no box configured yet) ===== -->
+  <section class="setup pad-x" id="setup" hidden>
+    <div class="logo">
+      <svg viewBox="0 0 512 512" width="56" height="56" aria-hidden="true"><use href="#appicon"/></svg>
+      <b>cozy<span>cab</span></b>
+    </div>
+    <div>
+      <h2>Heizung und Gas im Camper, von überall</h2>
+      <p style="margin-top:8px">Scanne den QR-Code auf deiner COZYCAB-Box oder der beiliegenden Karte. Die Zugangsdaten bleiben nur auf diesem Gerät.</p>
+    </div>
+    <div class="btns">
+      <button class="btn primary" id="btn-scan">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4a1 1 0 0 1 1-1h4v2H5v3H3V4zm13-1h4a1 1 0 0 1 1 1v4h-2V5h-3V3zM3 16h2v3h3v2H4a1 1 0 0 1-1-1v-4zm16 0h2v4a1 1 0 0 1-1 1h-4v-2h3v-3zM7 7h4v4H7V7zm6 0h4v4h-4V7zm-6 6h4v4H7v-4zm8 0h2v2h-2v-2zm-2 2h2v2h-2v-2z" style="fill:currentColor"/></svg>
+        QR-Code scannen
+      </button>
+      <button class="btn" id="btn-demo">Demo mit Testdaten ansehen</button>
+    </div>
+    <details class="manual">
+      <summary>Zugangsdaten von Hand eingeben</summary>
+      <form class="form" id="manual" autocomplete="off" novalidate>
+        <div class="field"><label for="m-id">Geräte-ID</label><input id="m-id" placeholder="cc-7f3a2b" autocapitalize="off" spellcheck="false"></div>
+        <div class="field"><label for="m-n">Name des Campers</label><input id="m-n" placeholder="z. B. Leopold"></div>
+        <div class="field"><label for="m-b">Server-Adresse</label><input id="m-b" placeholder="wss://…:8884/mqtt" inputmode="url" autocapitalize="off" spellcheck="false"></div>
+        <div class="field"><label for="m-u">Benutzername</label><input id="m-u" autocapitalize="off" spellcheck="false"></div>
+        <div class="field"><label for="m-p">Passwort</label><input id="m-p" type="password"></div>
+        <p class="err-msg" id="m-err" hidden></p>
+        <button class="btn primary" type="submit">Verbinden</button>
+      </form>
+    </details>
+  </section>
+
+  <!-- ===== Main app ===== -->
+  <header class="top pad-x" id="top" hidden>
+    <div class="van">
+      <svg viewBox="8 -2 106 80" width="46" height="35" aria-hidden="true"><use href="#van"/></svg>
+      <div><h1 aria-label="COZYCAB">cozy<span>cab</span></h1><p id="name">–</p></div>
+    </div>
+    <div class="top-r">
+      <span class="pill" id="pill" role="status"><i></i><span id="pilltxt">Verbinde …</span></span>
+      <button class="icon-btn" id="btn-settings" aria-label="Einstellungen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.3 7.3 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.3 7.3 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1c.5.4 1.1.7 1.7 1l.4 2.5h4l.4-2.5c.6-.3 1.2-.6 1.7-1l2.4 1 2-3.4-2-1.6zM12 15.3a3.3 3.3 0 1 1 0-6.6 3.3 3.3 0 0 1 0 6.6z" style="fill:currentColor"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="views pad-x" id="views" hidden>
+    <div class="demo-bar" id="demobar" hidden><span><b>Demo</b> · Testdaten, es wird nichts gesendet.</span><button id="demo-setup">Echte Box einrichten</button></div>
+
+    <!-- Heizung -->
+    <section class="view" id="view-heizung" aria-label="Heizung">
+      <div id="banners-h"></div>
+      <button class="peek" data-goto="gas"><span>Gas <b id="peekgas">–</b></span><span class="go" aria-hidden="true">›</span></button>
+
+      <div class="card heat" id="heat">
+        <div class="card-h">
+          <p class="label">Heizung</p>
+          <span class="ctl"><button class="pw" id="power" role="switch" aria-checked="false"><span id="pwtxt">Aus</span><span class="switch" aria-hidden="true"></span></button></span>
+        </div>
+        <div class="dial ctl">
+          <button class="step" id="minus" aria-label="Solltemperatur senken">&minus;</button>
+          <div class="set"><div class="num"><span id="setv">21</span><small>°C</small></div><div class="cap" id="setcap">Solltemperatur</div></div>
+          <button class="step" id="plus" aria-label="Solltemperatur erhöhen">+</button>
+        </div>
+        <div class="room">Innen aktuell <b id="roomnow">–</b></div>
+        <div class="sync idle" id="sync" aria-live="polite"><span class="dot"></span><span id="synctxt">Noch kein Stand</span></div>
+        <div class="chips ctl" role="group" aria-label="Schnellwahl">
+          <button class="chip" data-t="5" aria-pressed="false">Frostschutz<small>5&nbsp;°C</small></button>
+          <button class="chip" data-t="18" aria-pressed="false">Sparsam<small>18&nbsp;°C</small></button>
+          <button class="chip" data-t="21" aria-pressed="false">Wohlfühlen<small>21&nbsp;°C</small></button>
+        </div>
+        <div class="stack ctl">
+          <div>
+            <p class="row-l">Warmwasser</p>
+            <div class="seg" id="water" role="group" aria-label="Warmwasser">
+              <button data-v="0" aria-pressed="false">Aus</button>
+              <button data-v="40" aria-pressed="false">Eco<small>40&nbsp;°C</small></button>
+              <button data-v="60" aria-pressed="false">Hot<small>60&nbsp;°C</small></button>
+              <button data-v="200" aria-pressed="false">Boost<small>schnell</small></button>
+            </div>
+            <p class="hint">Warmwasser geht auch bei ausgeschalteter Heizung.</p>
+          </div>
+          <div>
+            <p class="row-l">Gebläse</p>
+            <div class="seg three" id="fan" role="group" aria-label="Gebläse">
+              <button data-v="1" aria-pressed="false">Eco<small>leise</small></button>
+              <button data-v="10" aria-pressed="false">High<small>schnell warm</small></button>
+              <button data-v="11" aria-pressed="false">Boost<small>maximal</small></button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card chart">
+        <div class="card-h"><p class="label">Innen · 24&nbsp;Std.</p><span class="now" id="chartnow"></span></div>
+        <div id="chart"></div>
+      </div>
+    </section>
+
+    <!-- Gas -->
+    <section class="view" id="view-gas" aria-label="Gas" hidden>
+      <div id="banners-g"></div>
+      <button class="peek" data-goto="heizung"><span>Heizung <b id="peekheat">–</b></span><span class="go" aria-hidden="true">›</span></button>
+      <div class="card">
+        <p class="label">Gasvorrat</p>
+        <p class="reach" id="reach">–</p>
+        <div class="bottles" id="bottles"></div>
+      </div>
+      <div class="card">
+        <dl class="facts" id="gasfacts"></dl>
+      </div>
+    </section>
+  </div>
+
+  <nav class="tabs pad-x" id="tabs" aria-label="Ansichten" hidden>
+    <button class="tab" data-tab="heizung" aria-current="page">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c.6 3-1.8 4.6-1.8 7 0 1.3.9 2.3 2 2.3s1.9-.9 1.9-2.1c0-.7-.2-1.3-.5-1.9 2.6 1.3 4.4 4 4.4 7A6 6 0 0 1 6 14.6c0-4.5 3.4-6.8 6-12.1z" style="fill:currentColor"/></svg>
+      Heizung
+    </button>
+    <button class="tab" data-tab="gas" id="tabgas">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2h6v2.2c2.4.8 4 3 4 5.6V19a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V9.8c0-2.6 1.6-4.8 4-5.6V2zm-1 9v8a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-8H8z" style="fill:currentColor"/></svg>
+      Gas<span class="badge" aria-label="Flasche fast leer"></span>
+    </button>
+  </nav>
+</div>
+
+<!-- ===== Settings sheet ===== -->
+<dialog class="sheet" id="dlg-settings" aria-labelledby="set-h">
+  <div class="sheet-in">
+    <div class="sheet-h"><h2 id="set-h">Einstellungen</h2><button class="icon-btn" data-close aria-label="Schließen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z" style="fill:currentColor"/></svg></button></div>
+    <div class="field"><label for="s-name">Name des Campers</label><input id="s-name" maxlength="30"></div>
+    <div>
+      <p class="row-l">Darstellung</p>
+      <div class="seg three" id="s-theme" role="group" aria-label="Darstellung">
+        <button data-v="auto" aria-pressed="false">Automatisch</button>
+        <button data-v="light" aria-pressed="false">Hell</button>
+        <button data-v="dark" aria-pressed="false">Dunkel</button>
+      </div>
+    </div>
+    <div>
+      <p class="row-l">Flaschengröße</p>
+      <div class="seg two" id="s-kg" role="group" aria-label="Flaschengröße">
+        <button data-v="5" aria-pressed="false">5&nbsp;kg</button>
+        <button data-v="11" aria-pressed="false">11&nbsp;kg</button>
+      </div>
+    </div>
+    <dl class="kv" id="s-info"></dl>
+    <div class="btns demo-box" id="s-demo" hidden>
+      <p class="row-l" style="margin:0">Demo ausprobieren</p>
+      <button class="btn" id="s-demo-off">Box offline schalten</button>
+      <button class="btn" id="s-demo-gas">Gas fast leer</button>
+    </div>
+    <div class="btns">
+      <button class="btn" id="s-rescan">Andere Box einrichten (QR scannen)</button>
+      <button class="btn danger" id="s-remove">Diese Box entfernen</button>
+    </div>
+    <p class="ver" id="s-ver"></p>
+  </div>
+</dialog>
+
+<!-- ===== QR scanner sheet ===== -->
+<dialog class="sheet" id="dlg-scan" aria-labelledby="scan-h">
+  <div class="sheet-in">
+    <div class="sheet-h"><h2 id="scan-h">QR-Code scannen</h2><button class="icon-btn" data-close aria-label="Schließen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z" style="fill:currentColor"/></svg></button></div>
+    <div class="scan-box" id="scan-box"><video id="scan-video" playsinline muted></video><div class="frame"></div></div>
+    <p class="muted" id="scan-msg">Halte den QR-Code der Box in den Rahmen.</p>
+    <label class="btn" for="scan-file">Foto des QR-Codes wählen</label>
+    <input type="file" id="scan-file" accept="image/*" hidden>
+  </div>
+</dialog>
+
+<!-- ===== Confirm import sheet ===== -->
+<dialog class="sheet" id="dlg-import" aria-labelledby="imp-h">
+  <div class="sheet-in">
+    <div class="sheet-h"><h2 id="imp-h">Box einrichten?</h2></div>
+    <p class="muted">Diese Daten stammen aus dem QR-Code der Box.</p>
+    <dl class="kv" id="imp-info"></dl>
+    <p class="muted">Die Zugangsdaten werden nur auf diesem Gerät gespeichert.</p>
+    <div class="btns">
+      <button class="btn primary" id="imp-ok">Einrichten</button>
+      <button class="btn" data-close>Abbrechen</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- ===== Confirm / message sheet ===== -->
+<dialog class="sheet" id="dlg-ask" aria-labelledby="ask-h">
+  <div class="sheet-in">
+    <div class="sheet-h"><h2 id="ask-h"></h2></div>
+    <p class="muted" id="ask-txt"></p>
+    <div class="btns">
+      <button class="btn primary" id="ask-ok"></button>
+      <button class="btn" id="ask-no">Abbrechen</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- shared SVG symbols: camper mark and app icon -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <g id="van">
+      <path d="M18 26 H70 L92 44 V56 A6 6 0 0 1 86 62 H85.35 A13.5 13.5 0 0 0 58.65 62 H45.35 A13.5 13.5 0 0 0 18.65 62 H18 A6 6 0 0 1 12 56 V32 A6 6 0 0 1 18 26 Z M24.5 33 H37.5 A3.5 3.5 0 0 1 41 36.5 V42.5 A3.5 3.5 0 0 1 37.5 46 H24.5 A3.5 3.5 0 0 1 21 42.5 V36.5 A3.5 3.5 0 0 1 24.5 33 Z M50.5 33 H57.5 A3.5 3.5 0 0 1 61 36.5 V42.5 A3.5 3.5 0 0 1 57.5 46 H50.5 A3.5 3.5 0 0 1 47 42.5 V36.5 A3.5 3.5 0 0 1 50.5 33 Z M74 33 L86 44 H74 Z" style="fill:var(--fg)" fill-rule="evenodd"/>
+      <path d="M22.5 64 A9.5 9.5 0 1 0 41.5 64 A9.5 9.5 0 1 0 22.5 64 Z M28.4 64 A3.6 3.6 0 1 0 35.6 64 A3.6 3.6 0 1 0 28.4 64 Z M62.5 64 A9.5 9.5 0 1 0 81.5 64 A9.5 9.5 0 1 0 62.5 64 Z M68.4 64 A3.6 3.6 0 1 0 75.6 64 A3.6 3.6 0 1 0 68.4 64 Z" style="fill:var(--fg)" fill-rule="evenodd"/>
+      <path d="M86 12.2 A13.8 13.8 0 0 1 99.8 26 L94.2 26 A8.2 8.2 0 0 0 86 17.8 Z M83.2 15 A2.8 2.8 0 1 0 88.8 15 A2.8 2.8 0 1 0 83.2 15 Z M94.2 26 A2.8 2.8 0 1 0 99.8 26 A2.8 2.8 0 1 0 94.2 26 Z M86 1.2 A24.8 24.8 0 0 1 110.8 26 L105.2 26 A19.2 19.2 0 0 0 86 6.8 Z M83.2 4 A2.8 2.8 0 1 0 88.8 4 A2.8 2.8 0 1 0 83.2 4 Z M105.2 26 A2.8 2.8 0 1 0 110.8 26 A2.8 2.8 0 1 0 105.2 26 Z M81.7 26 A4.3 4.3 0 1 0 90.3 26 A4.3 4.3 0 1 0 81.7 26 Z" fill="#e1702f"/>
+    </g>
+    <g id="appicon">
+      <rect width="512" height="512" rx="112" fill="#1f2a33"/>
+      <g transform="translate(70 118) scale(3.35)" style="--fg:#f3f0ea"><use href="#van"/></g>
+    </g>
+  </defs>
+</svg>
+
+<script src="app.js"></script>
+</body>
+</html>

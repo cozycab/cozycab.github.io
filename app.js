@@ -1,0 +1,977 @@
+// COZYCAB PWA – talks MQTT over WebSocket to the box (contract: COZYCAB/doku/mqtt-schema.md)
+// or runs a built-in demo box without any broker.
+'use strict';
+(() => {
+  const APP_VERSION = '1.1.0';
+  const CONTRACT = 1;
+  const LIB = {
+    mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
+    jsqr: 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js',
+  };
+  const SEND_DELAY = 700; // command goes out 700 ms after the last tap
+  const ACK_TIMEOUT = 90000; // no cmd_seq echo within 90 s -> "not confirmed"
+  const STALE_MS = 180000; // no state for 3 min -> treat the box as offline
+  const K_CFG = 'cozycab.cfg';
+  const K_PREFS = 'cozycab.prefs';
+  const K_MODE = 'cozycab.mode';
+
+  const $ = (id) => document.getElementById(id);
+  const store = {
+    get(k) {
+      try {
+        return JSON.parse(localStorage.getItem(k));
+      } catch {
+        return null;
+      }
+    },
+    set(k, v) {
+      try {
+        localStorage.setItem(k, JSON.stringify(v));
+      } catch {
+        /* private mode: keep it in memory only */
+      }
+    },
+    del(k) {
+      try {
+        localStorage.removeItem(k);
+      } catch {
+        /* ignore */
+      }
+    },
+  };
+
+  // ---------- helpers ----------
+  const de1 = (v) => (v == null || Number.isNaN(v) ? '–' : (Math.round(v * 10) / 10).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 }));
+  const hhmm = (ms) => new Date(ms).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  function ago(ms, since) {
+    const m = Math.max(0, Math.round((Date.now() - ms) / 60000));
+    if (m < 1) return since ? 'seit eben' : 'gerade eben';
+    if (m < 60) return (since ? 'seit ' : 'vor ') + m + ' Min.';
+    const h = Math.round(m / 60);
+    if (h < 48) return (since ? 'seit ' : 'vor ') + h + ' Std.';
+    return (since ? 'seit ' : 'vor ') + Math.round(h / 24) + ' Tagen';
+  }
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  function loadScript(src) {
+    return new Promise((ok, fail) => {
+      if (document.querySelector(`script[src="${src}"]`)) return ok();
+      const s = document.createElement('script');
+      s.src = src;
+      s.crossOrigin = 'anonymous';
+      s.onload = () => ok();
+      s.onerror = () => fail(new Error('load ' + src));
+      document.head.appendChild(s);
+    });
+  }
+  function el(tag, attrs, text) {
+    const e = document.createElement(tag);
+    Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v));
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function kvList(dl, rows) {
+    dl.replaceChildren(
+      ...rows.map(([k, v]) => {
+        const d = el('div');
+        d.append(el('dt', {}, k), el('dd', {}, v));
+        return d;
+      }),
+    );
+  }
+
+  // ---------- state ----------
+  let cfg = store.get(K_CFG); // {v,id,n,b,u,p}
+  const prefs = Object.assign({ kg: 11, theme: 'auto' }, store.get(K_PREFS));
+
+  // theme: 'auto' follows the phone, 'light'/'dark' force it (CSS reads data-theme on <html>)
+  const THEME_BAR = { light: '#f7f9fb', dark: '#121921' };
+  function applyTheme() {
+    const t = prefs.theme;
+    const root = document.documentElement;
+    if (t === 'light' || t === 'dark') root.dataset.theme = t;
+    else delete root.dataset.theme;
+    document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
+      const own = (m.media || '').includes('dark') ? 'dark' : 'light';
+      m.content = THEME_BAR[t === 'light' || t === 'dark' ? t : own];
+    });
+  }
+  applyTheme();
+  let mode = null; // 'demo' | 'live' | null (setup screen)
+  let link = null;
+  const box = { conn: 'idle', status: null, state: null, hist: null, seenAt: 0 };
+  let want = null; // locally chosen heater state while a command is on its way
+  let pendSeq = 0;
+  let sendTimer = null;
+  let ackTimer = null;
+  let sync = { kind: 'idle', at: 0 };
+  let lastT = 21;
+  let lastFan = 1;
+  let tab = location.hash === '#gas' ? 'gas' : 'heizung';
+
+  // ---------- derived ----------
+  function lastSeen() {
+    const ts = num(box.state && box.state.ts);
+    return ts && ts > 1e9 ? ts * 1000 : box.seenAt;
+  }
+  function boxOnline() {
+    if (mode === 'live' && box.conn !== 'up') return false;
+    if (box.status === 'offline' || !box.state) return false;
+    return Date.now() - lastSeen() < STALE_MS;
+  }
+  const truma = () => (box.state && box.state.truma) || {};
+  const cpOk = () => truma().cp_plus === 1;
+  const locked = () => !boxOnline() || !cpOk();
+
+  // map the box's reported Truma values to the UI model (see contract, section 3)
+  function reported() {
+    const t = truma();
+    const set = num(t.room_set);
+    const on = t.room_on === 1 || (t.room_on !== 0 && set != null && set >= 5);
+    if (set != null && set >= 5) lastT = Math.round(set);
+    const ws = num(t.water_set);
+    let water = 0;
+    if (t.water_on !== 0 && ws != null) water = ws >= 100 ? 200 : ws >= 55 ? 60 : ws >= 35 ? 40 : 0;
+    if (t.fan === 1 || t.fan === 10 || t.fan === 11) lastFan = t.fan;
+    return { on, t: lastT, water, fan: lastFan };
+  }
+  const ui = () => want || reported();
+
+  const level = (p) => (p == null ? 'none' : p <= 20 ? 'crit' : p <= 40 ? 'low' : 'ok');
+  function gasLevels() {
+    const s = box.state || {};
+    return [num(s.gas_a && s.gas_a.level), num(s.gas_b && s.gas_b.level)];
+  }
+  // days left from the consumption of the last up to 3 days of hourly history
+  function reach() {
+    const h = box.hist;
+    const [a, b] = gasLevels();
+    if (a == null && b == null) return null;
+    if (!h || !Array.isArray(h.gas_a) || !Array.isArray(h.gas_b) || !h.gas_step) return null;
+    const n = Math.min(h.gas_a.length, h.gas_b.length);
+    let used = 0;
+    let span = 0;
+    for (let i = 1; i < n; i++) {
+      const p0 = (num(h.gas_a[i - 1]) || 0) + (num(h.gas_b[i - 1]) || 0);
+      const p1 = (num(h.gas_a[i]) || 0) + (num(h.gas_b[i]) || 0);
+      span += h.gas_step;
+      if (p1 < p0) used += p0 - p1; // rises are bottle swaps or noise: ignore
+    }
+    if (span < 12 * 3600) return null;
+    const kgPerDay = ((used * prefs.kg) / 100) * (86400 / span);
+    const left = (((a || 0) + (b || 0)) * prefs.kg) / 100;
+    if (kgPerDay < 0.05) return { low: true };
+    return { days: left / kgPerDay };
+  }
+
+  // ---------- rendering ----------
+  const displayName = () => (mode === 'demo' ? 'Demo-Camper' : (cfg && cfg.n) || 'Mein Camper');
+  function showScreen(which) {
+    const main = which === 'main';
+    $('setup').hidden = main;
+    ['top', 'views', 'tabs'].forEach((id) => ($(id).hidden = !main));
+  }
+  function showTab(t) {
+    tab = t;
+    $('view-heizung').hidden = t !== 'heizung';
+    $('view-gas').hidden = t !== 'gas';
+    document.querySelectorAll('.tab').forEach((b) => b.toggleAttribute('aria-current', false));
+    document.querySelector(`.tab[data-tab="${t}"]`).setAttribute('aria-current', 'page');
+    window.scrollTo(0, 0);
+  }
+
+  function connPill() {
+    const pill = $('pill');
+    let cls = '';
+    let txt;
+    if (mode === 'live' && box.conn === 'auth') (cls = 'bad'), (txt = 'Zugang abgelehnt');
+    else if (mode === 'live' && box.conn === 'down') (cls = 'bad'), (txt = 'Keine Verbindung');
+    else if (mode === 'live' && box.conn !== 'up') (cls = 'warn'), (txt = 'Verbinde …');
+    else if (!box.state) (cls = 'warn'), (txt = 'Warte auf Box …');
+    else if (!boxOnline()) (cls = 'bad'), (txt = 'Offline');
+    else txt = 'Online';
+    pill.className = 'pill ' + cls;
+    $('pilltxt').textContent = txt;
+  }
+
+  function banner(kind, title, text) {
+    const d = el('div', { class: 'banner' + (kind === 'warn' ? ' warn' : ''), role: 'status' });
+    const t = el('span');
+    t.append(el('b', {}, title), document.createTextNode(' ' + text));
+    d.append(el('span', { 'aria-hidden': 'true' }, '⚠'), t);
+    return d;
+  }
+  function banners(forGas) {
+    const name = displayName();
+    const out = [];
+    if (mode === 'live' && box.conn === 'auth') out.push(banner('bad', 'Zugang abgelehnt.', 'Der Server kennt diese Zugangsdaten nicht. Bitte den QR-Code der Box neu scannen.'));
+    else if (mode === 'live' && box.conn === 'down') out.push(banner('bad', 'Keine Verbindung zum Server.', 'Hat das Handy Internet? Die App versucht es weiter, die Bedienung ist so lange gesperrt.'));
+    else if (box.state && !boxOnline()) out.push(banner('bad', name + ' ist offline.', `Letzter Stand ${ago(lastSeen()).replace(/\.$/, '')}. ${forGas ? 'Die Füllstände sind nicht aktuell.' : 'Die angezeigten Werte sind nicht aktuell, die Bedienung ist gesperrt.'}`));
+    else if (!box.state && (mode === 'demo' || box.conn === 'up')) out.push(banner('warn', 'Noch kein Stand von der Box.', 'Ist sie eingeschaltet und im WLAN?'));
+    if (!forGas && box.state && boxOnline()) {
+      const t = truma();
+      if (t.cp_plus !== 1) out.push(banner('warn', 'Heizung nicht erreichbar.', 'Die Box erreicht das Truma-Bedienteil (CP plus) gerade nicht, Heizbefehle sind gesperrt.'));
+      else if (t.error === 1) out.push(banner('bad', 'Die Heizung meldet einen Fehler.', (num(t.err_code) ? 'Code ' + t.err_code + '. ' : '') + 'Details stehen am Truma-Bedienteil (CP plus).'));
+    }
+    // gas: a nearly empty bottle gets a clear call to action
+    if (forGas && box.state) {
+      const [a, b] = gasLevels();
+      const crit = [['linke', a], ['rechte', b]].filter(([, v]) => level(v) === 'crit').map(([n]) => n);
+      if (crit.length === 2) out.push(banner('bad', 'Beide Flaschen fast leer.', 'Bitte bald Gas besorgen.'));
+      else if (crit.length) out.push(banner('bad', 'Die ' + crit[0] + ' Flasche ist fast leer.', 'Bitte bald wechseln.'));
+    }
+    return out;
+  }
+
+  function renderHeat() {
+    const u = ui();
+    const t = truma();
+    const lk = locked();
+    const known = !!(box.state || want); // without any state nothing is shown as set
+    $('heat').classList.toggle('off', !known || !u.on);
+    $('heat').classList.toggle('locked', lk);
+    document.querySelectorAll('#heat .ctl button').forEach((b) => b.setAttribute('aria-disabled', String(lk)));
+    $('setv').textContent = known ? u.t : '–';
+    $('power').setAttribute('aria-checked', String(known && u.on));
+    $('pwtxt').textContent = !known ? '–' : u.on ? 'An' : 'Aus';
+    $('setcap').textContent = !known || u.on ? 'Solltemperatur' : 'Heizung aus';
+    document.querySelectorAll('.chip').forEach((c) => c.setAttribute('aria-pressed', String(known && u.on && +c.dataset.t === u.t)));
+    document.querySelectorAll('#water button').forEach((b) => b.setAttribute('aria-pressed', String(known && +b.dataset.v === u.water)));
+    document.querySelectorAll('#fan button').forEach((b) => b.setAttribute('aria-pressed', String(known && +b.dataset.v === u.fan)));
+    const room = num(t.room);
+    $('roomnow').textContent = room == null ? '–' : de1(room) + ' °C';
+    $('peekheat').textContent = (u.on ? 'an · ' + u.t + ' °C' : 'aus') + (room == null ? '' : ' · innen ' + de1(room) + ' °C');
+
+    const s = $('sync');
+    let kind = sync.kind;
+    let txt;
+    if (sync.lock && !lk) kind = 'idle'; // lock hint is only valid while locked
+    if (kind === 'busy') txt = 'Wird an den CP plus übertragen …';
+    else if (kind === 'err' && !(sync.lock && !lk)) txt = sync.msg || 'Nicht bestätigt – bitte erneut versuchen';
+    else if (kind === 'ok') txt = 'Vom CP plus bestätigt · ' + hhmm(sync.at) + ' Uhr';
+    else if (box.state && cpOk()) (kind = 'ok'), (txt = 'Stand vom CP plus · ' + hhmm(lastSeen()) + ' Uhr');
+    else (kind = 'idle'), (txt = box.state ? 'CP plus nicht erkannt' : 'Noch kein Stand');
+    s.className = 'sync ' + kind;
+    $('synctxt').textContent = txt;
+  }
+
+  function renderChart() {
+    const h = box.hist;
+    const room = num(truma().room);
+    $('chartnow').textContent = room == null ? '' : de1(room) + ' °C';
+    const host = $('chart');
+    if (!h || !Array.isArray(h.room) || h.room.filter((v) => num(v) != null).length < 2) {
+      host.replaceChildren(el('p', { class: 'empty' }, 'Der Verlauf kommt, sobald die Box ihn liefert.'));
+      return;
+    }
+    const vals = h.room.map(num);
+    const n = vals.length - 1;
+    const step = h.room_step || 1800;
+    const end = (num(h.ts) || Date.now() / 1000) * 1000;
+    const valid = vals.filter((v) => v != null);
+    const lo = Math.min(0, Math.floor((Math.min(...valid) - 2) / 5) * 5);
+    const hi = Math.max(20, Math.ceil((Math.max(...valid) + 2) / 5) * 5);
+    const W = 300, H = 150, L = 30, R = 6, T = 14, B = 26;
+    const xs = (i) => L + ((W - L - R) * i) / n;
+    const ys = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+    let line = '';
+    let pen = false;
+    vals.forEach((v, i) => {
+      if (v == null) return (pen = false);
+      line += (pen ? 'L' : 'M') + xs(i).toFixed(1) + ' ' + ys(v).toFixed(1) + ' ';
+      pen = true;
+    });
+    const last = vals.length - 1 - [...vals].reverse().findIndex((v) => v != null);
+    const area = vals.every((v) => v != null) ? line + `L${xs(n).toFixed(1)} ${ys(lo)} L${xs(0).toFixed(1)} ${ys(lo)} Z` : '';
+    let grid = '';
+    const tick = hi - lo <= 20 ? 5 : 10;
+    for (let v = Math.ceil(lo / tick) * tick; v <= hi; v += tick)
+      grid += `<line x1="${L}" x2="${W - R}" y1="${ys(v)}" y2="${ys(v)}" style="stroke:var(--line)" stroke-width="1"/><text x="${L - 5}" y="${ys(v) + 4}" text-anchor="end" font-size="12" style="fill:var(--faint);font-family:var(--f-mono)">${v}°</text>`;
+    const tAt = (i) => end - (n - i) * step * 1000;
+    [[0, hhmm(tAt(0)).slice(0, 2) + ' Uhr', 'start'], [Math.round(n / 2), hhmm(tAt(Math.round(n / 2))).slice(0, 2) + ' Uhr', 'middle'], [n, 'jetzt', 'end']].forEach(
+      ([i, lbl, anc]) => (grid += `<text x="${xs(i)}" y="${H - 6}" text-anchor="${anc}" font-size="12" style="fill:var(--faint);font-family:var(--f-mono)">${lbl}</text>`),
+    );
+    const mn = Math.min(...valid);
+    const label = `Innentemperatur der letzten ${Math.round((n * step) / 3600)} Stunden: tiefster Wert ${de1(mn)} Grad, zuletzt ${de1(vals[last])} Grad`;
+    host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img">${grid}
+      ${area ? `<path d="${area}" style="fill:var(--ember)" opacity=".14"/>` : ''}
+      <path d="${line}" fill="none" style="stroke:var(--ember)" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="${xs(last)}" cy="${ys(vals[last])}" r="4.5" style="fill:var(--ember);stroke:var(--card)" stroke-width="2"/></svg>`;
+    host.firstElementChild.setAttribute('aria-label', label);
+  }
+
+  function bottle(id, name, pct) {
+    const lv = level(pct);
+    const col = lv === 'crit' ? 'var(--bad)' : lv === 'low' ? 'var(--warn)' : 'var(--ok)';
+    const p = pct == null ? 0 : Math.max(0, Math.min(100, pct));
+    const top = 62, bottom = 262, h = ((bottom - top) * p) / 100, y = bottom - h;
+    const body = 'M20 92 Q20 56 60 54 L100 54 Q140 56 140 92 L140 250 Q140 266 124 266 L36 266 Q20 266 20 250 Z';
+    const svg = `<svg viewBox="0 0 160 300" aria-hidden="true">
+      <defs><clipPath id="c${id}"><path d="${body}"/></clipPath></defs>
+      <path d="M46 52 L46 22 Q46 16 52 16 L108 16 Q114 16 114 22 L114 52" fill="none" style="stroke:var(--faint)" stroke-width="8" stroke-linejoin="round"/>
+      <rect x="62" y="26" width="36" height="14" rx="7" style="fill:var(--glass);stroke:var(--faint)" stroke-width="3"/>
+      <path d="${body}" style="fill:var(--glass)"/>
+      <g clip-path="url(#c${id})">
+        <rect x="0" y="${y.toFixed(1)}" width="160" height="${(h + 10).toFixed(1)}" style="fill:${col}" opacity=".9"/>
+        <rect x="30" y="60" width="10" height="196" rx="5" fill="#ffffff" opacity=".14"/>
+      </g>
+      <path d="${body}" fill="none" style="stroke:var(--faint)" stroke-width="4"/>
+      <rect x="30" y="266" width="100" height="18" rx="3" style="fill:var(--line)"/>
+    </svg>`;
+    const r = Math.round(p);
+    const kg = ((prefs.kg * p) / 100).toFixed(1).replace('.', ',');
+    const flag = lv === 'crit' ? '<span class="flag crit">fast leer</span>' : lv === 'low' ? '<span class="flag low">wird knapp</span>' : lv === 'none' ? '<span class="flag">kein Signal</span>' : '';
+    const txtCol = lv === 'crit' ? 'var(--bad-text)' : lv === 'low' ? 'var(--warn-text)' : lv === 'none' ? 'var(--faint)' : 'var(--fg)';
+    const aria = pct == null ? `Flasche ${name}: kein Messwert` : `Flasche ${name}: ${r} Prozent, ca. ${kg} Kilo`;
+    return `<div class="bottle" role="group" aria-label="${aria}">${svg}
+      <div><div class="pct" style="color:${txtCol}">${pct == null ? '–' : r}<small>&nbsp;%</small></div>
+      <div class="bname">${name}</div><div class="kg">${pct == null ? 'Füllstand unbekannt' : `ca.&nbsp;${kg}&nbsp;kg von&nbsp;${prefs.kg}`}</div>${flag}</div></div>`;
+  }
+
+  function renderGas() {
+    const [a, b] = gasLevels();
+    $('bottles').innerHTML = bottle('l', 'Links', a) + bottle('r', 'Rechts', b);
+    const known = [a, b].filter((v) => v != null);
+    const minG = known.length ? Math.min(...known) : null;
+    $('tabgas').classList.toggle('alert', level(minG) === 'crit');
+
+    const r = reach();
+    const reachEl = $('reach');
+    reachEl.classList.toggle('soft', !r || !r.days);
+    let reachTxt = '';
+    if (!known.length) reachEl.innerHTML = 'Noch keine Füllstände<small>Die Sensoren melden sich nach dem Start der Box.</small>';
+    else if (!r) reachEl.innerHTML = 'Verbrauch wird noch ermittelt<small>dafür braucht die App den Verlauf der letzten Tage</small>';
+    else if (r.low) (reachEl.innerHTML = 'Reicht noch lange<small>kaum Verbrauch in den letzten Tagen</small>'), (reachTxt = 'reicht lange');
+    else {
+      const d = r.days < 1.5 ? 'ca. 1 Tag' : r.days > 60 ? 'über 60 Tage' : 'ca. ' + Math.round(r.days) + ' Tage';
+      reachEl.innerHTML = `Reicht ${d}<small>beide Flaschen zusammen, bei Verbrauch wie in den letzten 3&nbsp;Tagen</small>`;
+      reachTxt = 'reicht ' + d;
+    }
+    const pk = $('peekgas');
+    pk.replaceChildren();
+    if (!known.length) pk.append('noch keine Werte');
+    else [a, b].forEach((v, i) => {
+      if (i) pk.append(' · ');
+      pk.append(el('span', { class: level(v) === 'crit' || level(v) === 'low' ? level(v) : '' }, v == null ? '–' : Math.round(v) + ' %'));
+    });
+    const critSide = [['links', a], ['rechts', b]].filter(([, v]) => level(v) === 'crit').map(([n]) => n);
+    if (critSide.length) pk.append(el('span', { class: 'crit' }, ' · ' + (critSide.length === 2 ? 'beide' : critSide[0]) + ' fast leer'));
+    else if (reachTxt) pk.append(' · ' + reachTxt);
+
+    const s = box.state || {};
+    const ga = s.gas_a || {};
+    const gb = s.gas_b || {};
+    const temps = [num(ga.temp), num(gb.temp)].filter((v) => v != null);
+    const rows = [];
+    if (temps.length) rows.push(['Gaskasten-Temperatur', de1(temps.reduce((x, y) => x + y, 0) / temps.length) + ' °C']);
+    if (num(ga.batt) != null) rows.push(['Sensor-Batterie links', Math.round(ga.batt) + ' %']);
+    if (num(gb.batt) != null) rows.push(['Sensor-Batterie rechts', Math.round(gb.batt) + ' %']);
+    rows.push(['Letzte Messung', box.state ? hhmm(lastSeen()) + ' Uhr' : '–']);
+    kvList($('gasfacts'), rows);
+  }
+
+  function render() {
+    if (!mode) return;
+    $('name').textContent = displayName();
+    // line below the logo: camper name only; the age is in the sync line and the offline banner
+    $('demobar').hidden = mode !== 'demo';
+    connPill();
+    $('banners-h').replaceChildren(...banners(false));
+    $('banners-g').replaceChildren(...banners(true));
+    renderHeat();
+    renderGas();
+    renderChart();
+  }
+
+  // ---------- commands ----------
+  function setSync(kind, extra) {
+    sync = Object.assign({ kind, at: Date.now() }, extra);
+  }
+  function change(mut) {
+    if (locked()) {
+      // controls stay tappable so the user learns why nothing happens
+      setSync('err', { lock: true, msg: !boxOnline() ? 'Gesperrt – die Box ist gerade nicht erreichbar' : 'Gesperrt – Heizung (CP plus) nicht erreichbar' });
+      return render();
+    }
+    const cur = Object.assign({}, ui());
+    mut(cur);
+    want = cur;
+    setSync('busy');
+    clearTimeout(sendTimer);
+    clearTimeout(ackTimer);
+    sendTimer = setTimeout(send, SEND_DELAY);
+    render();
+  }
+  function send() {
+    if (!want) return;
+    if (locked()) return fail('Box nicht erreichbar – nichts gesendet');
+    const cmd = { seq: Date.now(), room: want.on ? want.t : 0, water: want.water, fan: want.fan || 1, src: 'app' };
+    pendSeq = cmd.seq;
+    if (!link || !link.sendCmd(cmd)) return fail('Senden fehlgeschlagen – bitte erneut versuchen');
+    ackTimer = setTimeout(() => fail(), ACK_TIMEOUT);
+  }
+  function fail(msg) {
+    want = null;
+    pendSeq = 0;
+    clearTimeout(ackTimer);
+    setSync('err', { msg });
+    render();
+  }
+
+  // ---------- link callbacks (shared by MQTT and demo) ----------
+  const handler = {
+    conn(c) {
+      box.conn = c;
+      render();
+    },
+    status(txt) {
+      box.status = txt === 'online' || txt === 'offline' ? txt : null;
+      render();
+    },
+    state(obj) {
+      if (!obj || typeof obj !== 'object') return;
+      box.state = obj;
+      box.seenAt = Date.now();
+      if (pendSeq && obj.cmd_seq === pendSeq) {
+        clearTimeout(ackTimer);
+        pendSeq = 0;
+        want = null;
+        setSync('ok');
+      }
+      render();
+    },
+    hist(obj) {
+      if (obj && typeof obj === 'object') box.hist = obj;
+      render();
+    },
+  };
+
+  // ---------- MQTT over WebSocket ----------
+  class MqttLink {
+    constructor(c, h) {
+      this.cfg = c;
+      this.h = h;
+      this.base = `cozycab/${c.id}/`;
+    }
+    async start() {
+      this.h.conn('connecting');
+      try {
+        await loadScript(LIB.mqtt);
+      } catch {
+        return this.h.conn('down');
+      }
+      const rnd = Math.random().toString(36).slice(2, 8);
+      const c = window.mqtt.connect(this.cfg.b, {
+        username: this.cfg.u,
+        password: this.cfg.p,
+        clientId: `${this.cfg.id}-app-${rnd}`,
+        clean: true,
+        keepalive: 60,
+        reconnectPeriod: 5000,
+        connectTimeout: 15000,
+        protocolVersion: 4,
+      });
+      this.c = c;
+      const dec = new TextDecoder();
+      c.on('connect', () => {
+        this.h.conn('up');
+        c.subscribe(['status', 'state', 'hist'].map((t) => this.base + t), { qos: 1 });
+      });
+      c.on('reconnect', () => this.h.conn('connecting'));
+      c.on('offline', () => this.h.conn('down'));
+      c.on('error', (e) => {
+        // MQTT 3.1.1 CONNACK 4 = bad user/password, 5 = not authorised: retrying will not help
+        if (e && (e.code === 4 || e.code === 5)) {
+          c.end(true);
+          this.h.conn('auth');
+        }
+      });
+      c.on('message', (topic, payload) => {
+        const sub = topic.slice(this.base.length);
+        const txt = dec.decode(payload);
+        if (sub === 'status') return this.h.status(txt.trim());
+        if (sub !== 'state' && sub !== 'hist') return;
+        if (!txt) return; // cleared retained message
+        try {
+          this.h[sub](JSON.parse(txt));
+        } catch {
+          /* ignore malformed payloads */
+        }
+      });
+    }
+    sendCmd(cmd) {
+      if (!this.c || !this.c.connected) return false;
+      this.c.publish(this.base + 'cmd', JSON.stringify(cmd), { qos: 1, retain: false });
+      return true;
+    }
+    wake() {
+      if (this.c && !this.c.connected && !this.c.disconnecting && box.conn !== 'auth') this.c.reconnect();
+    }
+    stop() {
+      if (this.c) this.c.end(true);
+    }
+  }
+
+  // ---------- demo box (no broker): behaves like a V1.A box ----------
+  class DemoLink {
+    constructor(h) {
+      this.h = h;
+      this.off = false;
+      this.gasLow = false;
+      const now = Math.floor(Date.now() / 1000);
+      this.s = {
+        dev: 'cozycab-demo', var: 'V1.A', fw: '4.0.0-demo', ts: now, cmd_seq: 0, rssi: -64,
+        gas_a: { level: 94, temp: 3.5, batt: 41, q: 3 },
+        gas_b: { level: 32, temp: 3.6, batt: 36, q: 3 },
+        truma: { cp_plus: 1, error: 0, err_code: 0, status: 3, room: 14.2, room_set: 21, room_on: 1, water: 38.5, water_set: 40, water_on: 1, fan: 1, lin_fault: 0 },
+      };
+      // 24 h interior: cold night, heating switched on 2 h ago
+      const room = [];
+      for (let i = 0; i < 48; i++) {
+        const night = 6.1 - 2.6 * Math.sin((Math.PI * Math.min(i, 42)) / 42);
+        room.push(i < 44 ? +night.toFixed(1) : +(6 + (i - 43) * 2.05).toFixed(1));
+      }
+      room[47] = 14.2;
+      // 3 days of gas: the right bottle is in use (74 % -> 32 %), the left one is full
+      const ga = [], gb = [];
+      for (let i = 0; i < 72; i++) {
+        ga.push(94);
+        gb.push(+(74 - (42 * i) / 71).toFixed(1));
+      }
+      this.hist = { ts: now, room_step: 1800, room, gas_step: 3600, gas_a: ga, gas_b: gb };
+    }
+    start() {
+      this.h.conn('up');
+      this.h.status('online');
+      this.emit();
+      this.iv = setInterval(() => this.tick(), 4000);
+    }
+    emit() {
+      this.h.state(JSON.parse(JSON.stringify(this.s)));
+      this.h.hist(JSON.parse(JSON.stringify(this.hist)));
+    }
+    tick() {
+      if (this.off) return;
+      const t = this.s.truma;
+      const target = t.room_on ? t.room_set : 6;
+      t.room = +(t.room + Math.max(-0.05, Math.min(0.15, (target - t.room) * 0.05))).toFixed(1);
+      const wt = t.water_on ? Math.min(t.water_set, 60) : 15;
+      t.water = +(t.water + (wt - t.water) * 0.05).toFixed(1);
+      this.s.ts = Math.floor(Date.now() / 1000);
+      this.hist.room[this.hist.room.length - 1] = t.room;
+      this.hist.ts = this.s.ts;
+      this.emit();
+    }
+    sendCmd(cmd) {
+      if (this.off) return false;
+      // the CP plus confirms after a moment, the state follows with cmd_seq
+      setTimeout(() => {
+        if (this.off) return;
+        const t = this.s.truma;
+        t.room_on = cmd.room > 0 ? 1 : 0;
+        t.room_set = cmd.room;
+        t.water_on = cmd.water > 0 ? 1 : 0;
+        t.water_set = cmd.water;
+        t.fan = cmd.room > 0 ? cmd.fan : 0;
+        this.s.cmd_seq = cmd.seq;
+        this.s.ts = Math.floor(Date.now() / 1000);
+        this.emit();
+      }, 1800);
+      return true;
+    }
+    setOffline(off) {
+      this.off = off;
+      if (off) {
+        this.s.ts = Math.floor(Date.now() / 1000) - 3 * 3600; // last seen 3 h ago
+        this.emit();
+        this.h.status('offline');
+      } else {
+        this.s.ts = Math.floor(Date.now() / 1000);
+        this.h.status('online');
+        this.emit();
+      }
+    }
+    setGasLow(low) {
+      this.gasLow = low;
+      this.s.gas_b.level = low ? 12 : 32;
+      this.hist.gas_b = this.hist.gas_b.map((v, i) => +((low ? 54 : 74) - (42 * i) / 71).toFixed(1));
+      this.emit();
+    }
+    wake() {}
+    stop() {
+      clearInterval(this.iv);
+    }
+  }
+
+  // ---------- mode switching ----------
+  function resetBox() {
+    if (link) link.stop();
+    link = null;
+    Object.assign(box, { conn: 'idle', status: null, state: null, hist: null, seenAt: 0 });
+    want = null;
+    pendSeq = 0;
+    clearTimeout(sendTimer);
+    clearTimeout(ackTimer);
+    setSync('idle');
+  }
+  function startDemo() {
+    resetBox();
+    mode = 'demo';
+    store.set(K_MODE, 'demo');
+    showScreen('main');
+    showTab(tab);
+    link = new DemoLink(handler);
+    link.start();
+  }
+  function startLive() {
+    resetBox();
+    mode = 'live';
+    store.set(K_MODE, 'live');
+    showScreen('main');
+    showTab(tab);
+    link = new MqttLink(cfg, handler);
+    link.start();
+    render();
+  }
+  function toSetup() {
+    resetBox();
+    mode = null;
+    store.del(K_MODE);
+    showScreen('setup');
+  }
+
+  // ---------- setup: QR payload / manual entry ----------
+  function b64urlDecode(s) {
+    s = s.replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4) s += '=';
+    const bin = atob(s);
+    return new TextDecoder().decode(Uint8Array.from(bin, (ch) => ch.charCodeAt(0)));
+  }
+  function validCfg(o) {
+    if (!o || typeof o !== 'object') return 'Der QR-Code enthält keine COZYCAB-Daten.';
+    if (o.v && o.v > CONTRACT) return 'Dieser QR-Code ist für eine neuere App-Version.';
+    if (!/^[a-z0-9-]{3,40}$/.test(o.id || '')) return 'Geräte-ID fehlt oder ist ungültig (nur a–z, 0–9 und -).';
+    let u;
+    try {
+      u = new URL(o.b);
+    } catch {
+      return 'Server-Adresse ist ungültig.';
+    }
+    const local = ['localhost', '127.0.0.1'].includes(u.hostname);
+    if (u.protocol !== 'wss:' && !(u.protocol === 'ws:' && local)) return 'Server-Adresse muss mit wss:// beginnen.';
+    if (!o.u || !o.p) return 'Benutzername und Passwort fehlen.';
+    return null;
+  }
+  // accepts the setup URL (https://…/#c=…) or the bare JSON
+  function parseSetup(text) {
+    text = (text || '').trim();
+    let raw = text;
+    const i = text.indexOf('#c=');
+    if (i >= 0) raw = b64urlDecode(text.slice(i + 3).split('&')[0]);
+    const o = JSON.parse(raw);
+    return { v: o.v || 1, id: String(o.id || '').trim().toLowerCase(), n: String(o.n || '').trim().slice(0, 30), b: String(o.b || '').trim(), u: String(o.u || ''), p: String(o.p || '') };
+  }
+  let pending = null;
+  function offerImport(text) {
+    let c;
+    try {
+      c = parseSetup(text);
+    } catch {
+      return setupError('Der QR-Code enthält keine COZYCAB-Daten.');
+    }
+    const err = validCfg(c);
+    if (err) return setupError(err);
+    pending = c;
+    $('imp-h').textContent = c.n ? `„${c.n}“ einrichten?` : 'Box einrichten?';
+    kvList($('imp-info'), [
+      ['Geräte-ID', c.id],
+      ['Server', new URL(c.b).host],
+    ]);
+    $('dlg-import').showModal();
+  }
+  function applyCfg(c) {
+    cfg = c;
+    store.set(K_CFG, cfg);
+    startLive();
+  }
+  // confirm / message sheet in the app's own style (replaces confirm() and alert())
+  function ask({ title, text, ok = 'OK', cancel = true, danger = false }) {
+    return new Promise((done) => {
+      const dlg = $('dlg-ask');
+      $('ask-h').textContent = title;
+      $('ask-txt').textContent = text;
+      $('ask-ok').textContent = ok;
+      $('ask-ok').className = 'btn ' + (danger ? 'danger-fill' : 'primary');
+      $('ask-no').hidden = !cancel;
+      let result = false;
+      $('ask-ok').onclick = () => {
+        result = true;
+        dlg.close();
+      };
+      $('ask-no').onclick = () => dlg.close();
+      dlg.onclose = () => done(result);
+      dlg.showModal();
+    });
+  }
+  function setupError(msg) {
+    if (mode) {
+      ask({ title: 'QR-Code nicht lesbar', text: msg, cancel: false });
+      return;
+    }
+    const e = $('m-err');
+    e.textContent = msg;
+    e.hidden = false;
+    $('setup').querySelector('details').open = true;
+  }
+
+  // ---------- QR scanner (BarcodeDetector where available, jsQR otherwise) ----------
+  let scan = null;
+  async function decoder() {
+    if ('BarcodeDetector' in window) {
+      try {
+        const fmts = await window.BarcodeDetector.getSupportedFormats();
+        if (fmts.includes('qr_code')) {
+          const d = new window.BarcodeDetector({ formats: ['qr_code'] });
+          return async (src) => {
+            const r = await d.detect(src);
+            return r.length ? r[0].rawValue : null;
+          };
+        }
+      } catch {
+        /* fall back to jsQR */
+      }
+    }
+    await loadScript(LIB.jsqr);
+    const cv = document.createElement('canvas');
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    return async (src) => {
+      const w = src.videoWidth || src.naturalWidth || src.width;
+      const h = src.videoHeight || src.naturalHeight || src.height;
+      if (!w || !h) return null;
+      const k = Math.min(1, 800 / Math.max(w, h));
+      cv.width = Math.round(w * k);
+      cv.height = Math.round(h * k);
+      ctx.drawImage(src, 0, 0, cv.width, cv.height);
+      const img = ctx.getImageData(0, 0, cv.width, cv.height);
+      const r = window.jsQR(img.data, img.width, img.height);
+      return r ? r.data : null;
+    };
+  }
+  async function openScanner() {
+    const dlg = $('dlg-scan');
+    const msg = $('scan-msg');
+    msg.textContent = 'Kamera wird gestartet …';
+    $('scan-box').hidden = false;
+    dlg.showModal();
+    scan = { stop: false, stream: null };
+    const my = scan;
+    try {
+      const decode = await decoder();
+      my.decode = decode;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('no camera');
+      my.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+      if (my.stop) return stopStream(my);
+      const v = $('scan-video');
+      v.srcObject = my.stream;
+      await v.play();
+      msg.textContent = 'Halte den QR-Code der Box in den Rahmen.';
+      const loop = async () => {
+        if (my.stop) return;
+        try {
+          const txt = v.readyState >= 2 ? await decode(v) : null;
+          if (txt && !my.stop) return found(txt);
+        } catch {
+          /* keep scanning */
+        }
+        setTimeout(loop, 250);
+      };
+      loop();
+    } catch {
+      $('scan-box').hidden = true;
+      msg.textContent = 'Die Kamera ist nicht verfügbar oder nicht erlaubt. Du kannst stattdessen ein Foto des QR-Codes wählen.';
+    }
+  }
+  function stopStream(s) {
+    if (s && s.stream) s.stream.getTracks().forEach((t) => t.stop());
+  }
+  function closeScanner() {
+    if (scan) {
+      scan.stop = true;
+      stopStream(scan);
+    }
+    const v = $('scan-video');
+    v.srcObject = null;
+    if ($('dlg-scan').open) $('dlg-scan').close();
+  }
+  function found(txt) {
+    closeScanner();
+    offerImport(txt);
+  }
+  $('scan-file').addEventListener('change', async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    const msg = $('scan-msg');
+    msg.textContent = 'Foto wird gelesen …';
+    try {
+      const decode = (scan && scan.decode) || (await decoder());
+      const img = new Image();
+      img.src = URL.createObjectURL(f);
+      await img.decode();
+      const txt = await decode(img);
+      URL.revokeObjectURL(img.src);
+      if (txt) return found(txt);
+      msg.textContent = 'Auf dem Foto wurde kein QR-Code gefunden. Bitte näher und scharf fotografieren.';
+    } catch {
+      msg.textContent = 'Das Foto konnte nicht gelesen werden.';
+    }
+  });
+
+  // ---------- events ----------
+  document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
+  document.querySelectorAll('.peek').forEach((p) => p.addEventListener('click', () => showTab(p.dataset.goto)));
+  $('power').addEventListener('click', () => change((s) => (s.on = !s.on)));
+  $('minus').addEventListener('click', () => change((s) => ((s.t = Math.max(5, s.t - 1)), (s.on = true))));
+  $('plus').addEventListener('click', () => change((s) => ((s.t = Math.min(30, s.t + 1)), (s.on = true))));
+  document.querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => change((s) => ((s.t = +c.dataset.t), (s.on = true)))));
+  document.querySelectorAll('#water button').forEach((b) => b.addEventListener('click', () => change((s) => (s.water = +b.dataset.v))));
+  document.querySelectorAll('#fan button').forEach((b) => b.addEventListener('click', () => change((s) => (s.fan = +b.dataset.v))));
+
+  $('btn-demo').addEventListener('click', startDemo);
+  $('btn-scan').addEventListener('click', openScanner);
+  $('demo-setup').addEventListener('click', toSetup);
+  $('imp-ok').addEventListener('click', () => {
+    $('dlg-import').close();
+    if (pending) applyCfg(pending);
+    pending = null;
+  });
+  $('manual').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const c = { v: 1, id: $('m-id').value.trim().toLowerCase(), n: $('m-n').value.trim().slice(0, 30), b: $('m-b').value.trim(), u: $('m-u').value, p: $('m-p').value };
+    const err = validCfg(c);
+    if (err) return setupError(err);
+    $('m-err').hidden = true;
+    applyCfg(c);
+  });
+  document.querySelectorAll('dialog [data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
+  $('dlg-scan').addEventListener('close', closeScanner);
+
+  // settings sheet
+  function renderSettings() {
+    $('s-name').value = (cfg && cfg.n) || '';
+    $('s-name').parentElement.hidden = mode === 'demo';
+    document.querySelectorAll('#s-kg button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.v === prefs.kg)));
+    document.querySelectorAll('#s-theme button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === prefs.theme)));
+    const s = box.state || {};
+    const t = s.truma || {};
+    const rows = mode === 'demo'
+      ? [['Verbindung', 'Demo, ohne Server'], ['Variante', s.var || '–'], ['Firmware', s.fw || '–']]
+      : [
+          ['Geräte-ID', cfg.id],
+          ['Server', (() => { try { return new URL(cfg.b).host; } catch { return '–'; } })()],
+          ['Verbindung', { up: 'verbunden', connecting: 'verbindet …', down: 'getrennt', auth: 'Zugang abgelehnt', idle: '–' }[box.conn]],
+          ['Variante', s.var || '–'],
+          ['Firmware', s.fw || '–'],
+          ['WLAN-Signal', num(s.rssi) != null ? s.rssi + ' dBm' : '–'],
+          ['CP plus', t.cp_plus === 1 ? 'erkannt' : t.cp_plus === 0 ? 'nicht erkannt' : '–'],
+        ];
+    kvList($('s-info'), rows);
+    $('s-demo').hidden = mode !== 'demo';
+    $('s-remove').hidden = mode === 'demo' || !cfg;
+    $('s-rescan').textContent = mode === 'demo' ? 'Echte Box einrichten' : 'Andere Box einrichten (QR scannen)';
+    if (link instanceof DemoLink) {
+      $('s-demo-off').textContent = link.off ? 'Box wieder online schalten' : 'Box offline schalten';
+      $('s-demo-gas').textContent = link.gasLow ? 'Gas wieder normal' : 'Gas fast leer';
+    }
+    $('s-ver').textContent = `App ${APP_VERSION}`;
+  }
+  $('btn-settings').addEventListener('click', () => {
+    renderSettings();
+    $('dlg-settings').showModal();
+  });
+  $('s-name').addEventListener('change', () => {
+    if (!cfg) return;
+    cfg.n = $('s-name').value.trim().slice(0, 30);
+    store.set(K_CFG, cfg);
+    render();
+  });
+  document.querySelectorAll('#s-kg button').forEach((b) =>
+    b.addEventListener('click', () => {
+      prefs.kg = +b.dataset.v;
+      store.set(K_PREFS, prefs);
+      renderSettings();
+      render();
+    }),
+  );
+  document.querySelectorAll('#s-theme button').forEach((b) =>
+    b.addEventListener('click', () => {
+      prefs.theme = b.dataset.v;
+      store.set(K_PREFS, prefs);
+      applyTheme();
+      renderSettings();
+    }),
+  );
+  $('s-demo-off').addEventListener('click', () => {
+    if (link instanceof DemoLink) link.setOffline(!link.off);
+    renderSettings();
+  });
+  $('s-demo-gas').addEventListener('click', () => {
+    if (link instanceof DemoLink) link.setGasLow(!link.gasLow);
+    renderSettings();
+  });
+  $('s-rescan').addEventListener('click', () => {
+    $('dlg-settings').close();
+    if (mode === 'demo') toSetup();
+    else openScanner();
+  });
+  $('s-remove').addEventListener('click', async () => {
+    $('dlg-settings').close();
+    const yes = await ask({ title: 'Box entfernen?', text: 'Die Zugangsdaten werden von diesem Gerät gelöscht. Zum erneuten Einrichten brauchst du den QR-Code der Box.', ok: 'Entfernen', danger: true });
+    if (!yes) return;
+    cfg = null;
+    store.del(K_CFG);
+    toSetup();
+  });
+
+  // refresh "vor X Min." and staleness; reconnect when the app comes back to the front
+  setInterval(render, 15000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      if (link) link.wake();
+      render();
+    }
+  });
+
+  // ---------- start ----------
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    navigator.serviceWorker.register('sw.js').catch(() => {
+      /* app still works without offline cache */
+    });
+  }
+  // setup link from the QR code: never keep credentials in the address bar or history
+  function takeSetupHash() {
+    const h = location.hash;
+    if (!h.startsWith('#c=')) return false;
+    history.replaceState(null, '', location.pathname + location.search);
+    offerImport(h);
+    return true;
+  }
+  window.addEventListener('hashchange', () => {
+    document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+    takeSetupHash();
+  });
+  const hash = location.hash;
+  const params = new URLSearchParams(location.search);
+  if (hash.startsWith('#c=')) {
+    if (cfg) startLive();
+    else showScreen('setup');
+    takeSetupHash();
+  } else if (params.has('demo') || hash === '#demo') {
+    startDemo();
+  } else if (cfg && store.get(K_MODE) !== 'demo') {
+    startLive();
+  } else if (store.get(K_MODE) === 'demo') {
+    startDemo();
+  } else {
+    showScreen('setup');
+  }
+})();
