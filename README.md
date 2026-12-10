@@ -16,9 +16,11 @@ Vorschau-Server `cozycab-app` (Claude-Code `launch.json`, Port 8770) → `http:/
 ## QR-Code für eine Box
 `../werkzeuge/qr-einrichtung.html` (lokal öffnen). Ergibt `https://<app-adresse>/#c=<base64url-JSON>`.
 
-## Veröffentlichen (später, GitHub Pages)
-Inhalt dieses Ordners in ein Repo legen, Pages einschalten. Bei jeder Änderung `VERSION` in `sw.js`
-hochzählen, damit alte Caches verschwinden. HTTPS ist Pflicht (Kamera, Service Worker).
+## Veröffentlichen (GitHub Pages)
+Live unter https://cozycab.github.io/ (Repo `cozycab/cozycab.github.io`, Branch `main`, Wurzel).
+Update: `VERSION` in `sw.js` und `APP_VERSION` in `app.js` hochzählen, committen, `git push`.
+Nach ca. 1 Minute ist es live; Handys holen die neue Version beim nächsten Öffnen.
+HTTPS ist Pflicht (Kamera, Service Worker) und bei Pages automatisch an.
 
 ## Noch offen
 - Ende-zu-Ende-Test mit echtem Broker (HiveMQ) + Schreibtisch-ESP32 mit Baustein „A“.
