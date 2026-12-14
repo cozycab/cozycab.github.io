@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.3.0';
+  const APP_VERSION = '1.3.1';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -43,6 +43,21 @@
   // ---------- helpers ----------
   const de1 = (v) => (v == null || Number.isNaN(v) ? '–' : (Math.round(v * 10) / 10).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 }));
   const hhmm = (ms) => new Date(ms).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  // Day + time for "last received" stamps: "heute 19:40", "gestern 22:06", otherwise "12.12. 19:40"
+  // (with year if it is not the current one).
+  function when(ms) {
+    const d = new Date(ms);
+    const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const diff = Math.round((day(new Date()) - day(d)) / 86400000);
+    let date;
+    if (diff === 0) date = 'heute';
+    else if (diff === 1) date = 'gestern';
+    else
+      date = d.toLocaleDateString('de-DE', d.getFullYear() === new Date().getFullYear()
+        ? { day: '2-digit', month: '2-digit' }
+        : { day: '2-digit', month: '2-digit', year: 'numeric' });
+    return date + '\u00a0' + hhmm(ms);
+  }
   function ago(ms, since) {
     const m = Math.max(0, Math.round((Date.now() - ms) / 60000));
     if (m < 1) return since ? 'seit eben' : 'gerade eben';
@@ -260,7 +275,7 @@
     const out = [];
     if (mode === 'live' && box.conn === 'auth') out.push(banner('bad', 'Zugang abgelehnt.', 'Der Server kennt diese Zugangsdaten nicht. Bitte den QR-Code der Box neu scannen.'));
     else if (mode === 'live' && box.conn === 'down') out.push(banner('bad', 'Keine Verbindung zum Server.', 'Hat das Handy Internet? Die App versucht es weiter, die Bedienung ist so lange gesperrt.'));
-    else if (box.state && !boxOnline()) out.push(banner('bad', name + ' ist offline.', `Letzter Stand ${ago(lastSeen()).replace(/\.$/, '')}. ${forGas ? 'Die Füllstände sind nicht aktuell.' : 'Die angezeigten Werte sind nicht aktuell, die Bedienung ist gesperrt.'}`));
+    else if (box.state && !boxOnline()) out.push(banner('bad', name + ' ist offline.', `Letzter Stand ${when(lastSeen())} Uhr (${ago(lastSeen())}). ${forGas ? 'Die Füllstände sind nicht aktuell.' : 'Die angezeigten Werte sind nicht aktuell, die Bedienung ist gesperrt.'}`));
     else if (!box.state && (mode === 'demo' || box.conn === 'up')) out.push(banner('warn', 'Noch kein Stand von der Box.', 'Ist sie eingeschaltet und im WLAN?'));
     if (!forGas && box.state && boxOnline()) {
       const t = truma();
@@ -311,8 +326,8 @@
     if (sync.lock && !lk) kind = 'idle'; // lock hint is only valid while locked
     if (kind === 'busy') txt = 'Wird an den CP plus übertragen …';
     else if (kind === 'err' && !(sync.lock && !lk)) txt = sync.msg || 'Nicht bestätigt – bitte erneut versuchen';
-    else if (kind === 'ok') txt = 'Vom CP plus bestätigt · ' + hhmm(sync.at) + ' Uhr';
-    else if (box.state && cpOk()) (kind = 'ok'), (txt = 'Stand vom CP plus · ' + hhmm(lastSeen()) + ' Uhr');
+    else if (kind === 'ok') txt = 'Vom CP plus bestätigt · ' + when(sync.at) + ' Uhr';
+    else if (box.state && cpOk()) (kind = 'ok'), (txt = 'Stand vom CP plus · ' + when(lastSeen()) + ' Uhr');
     else (kind = 'idle'), (txt = box.state ? 'CP plus nicht erkannt' : 'Noch kein Stand');
     s.className = 'sync ' + kind;
     $('synctxt').textContent = txt;
@@ -448,7 +463,7 @@
     if (temps.length) rows.push(['Gaskasten-Temperatur', de1(temps.reduce((x, y) => x + y, 0) / temps.length) + ' °C']);
     if (num(ga.batt) != null) rows.push(['Sensor-Batterie ' + nm[0], Math.round(ga.batt) + ' %']);
     if (num(gb.batt) != null) rows.push(['Sensor-Batterie ' + nm[1], Math.round(gb.batt) + ' %']);
-    rows.push(['Letzte Messung', box.state ? hhmm(lastSeen()) + ' Uhr' : '–']);
+    rows.push(['Letzte Messung', box.state ? when(lastSeen()) + ' Uhr' : '–']);
     kvList($('gasfacts'), rows);
   }
 
