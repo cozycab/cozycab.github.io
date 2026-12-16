@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.3.1';
+  const APP_VERSION = '1.3.2';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -10,6 +10,7 @@
   };
   const SEND_DELAY = 700; // command goes out 700 ms after the last tap
   const ACK_TIMEOUT = 90000; // no cmd_seq echo within 90 s -> "not confirmed"
+  const APPLY_TIMEOUT = 100000; // box accepted the command, but the CP plus does not report it within 100 s
   const STALE_MS = 180000; // no state for 3 min -> treat the box as offline
   const K_CFG = 'cozycab.cfg';
   const K_PREFS = 'cozycab.prefs';
@@ -116,6 +117,7 @@
   const box = { conn: 'idle', status: null, state: null, hist: null, scan: null, seenAt: 0 };
   let want = null; // locally chosen heater state while a command is on its way
   let pendSeq = 0;
+  let accepted = false; // box echoed cmd_seq, but may still report the old heater values
   // box settings (camper name, bottle names, active bottle) live in the box, shared by all phones
   let wantCfg = null;
   let cfgSeq = 0;
@@ -161,6 +163,13 @@
     return { on, t: lastT, water, fan: lastFan };
   }
   const ui = () => want || reported();
+  // does the box report what was asked for? (temperature and fan only matter while heating)
+  function applied(withFan) {
+    if (!want) return true;
+    const r = reported();
+    if (r.on !== want.on || r.water !== want.water) return false;
+    return !want.on || (r.t === want.t && (!withFan || truma().fan === (want.fan || 1)));
+  }
 
   // settings reported by the box (state.cfg), overlaid with a change that is on its way
   const hasBoxCfg = () => !!(box.state && box.state.cfg && typeof box.state.cfg === 'object');
@@ -493,6 +502,8 @@
     const cur = Object.assign({}, ui());
     mut(cur);
     want = cur;
+    pendSeq = 0; // an echo of the previous command must not end the wait for this one
+    accepted = false;
     setSync('busy');
     clearTimeout(sendTimer);
     clearTimeout(ackTimer);
@@ -507,9 +518,22 @@
     if (!link || !link.sendCmd(cmd)) return fail('Senden fehlgeschlagen – bitte erneut versuchen');
     ackTimer = setTimeout(() => fail(), ACK_TIMEOUT);
   }
+  function confirmed() {
+    clearTimeout(ackTimer);
+    accepted = false;
+    want = null;
+    setSync('ok');
+  }
+  function applyTimeout() {
+    // only the fan differs: the Truma refused Boost and the box fell back to High
+    if (!applied(false)) return fail('Von der Heizung nicht übernommen – bitte am CP plus prüfen');
+    confirmed();
+    render();
+  }
   function fail(msg) {
     want = null;
     pendSeq = 0;
+    accepted = false;
     clearTimeout(ackTimer);
     setSync('err', { msg });
     render();
@@ -561,11 +585,14 @@
       box.state = obj;
       box.seenAt = Date.now();
       if (pendSeq && obj.cmd_seq === pendSeq) {
+        // The box echoes the command as soon as it accepts it; the CP plus may need longer. Keep showing the
+        // wanted state until it is reported, otherwise the switch jumps back (and the next tap would send it).
         clearTimeout(ackTimer);
         pendSeq = 0;
-        want = null;
-        setSync('ok');
+        accepted = true;
+        ackTimer = setTimeout(applyTimeout, APPLY_TIMEOUT);
       }
+      if (accepted && cpOk() && applied(true)) confirmed();
       if (pairSeq && obj.cmd_seq === pairSeq) {
         clearTimeout(pairTimer);
         pairSeq = 0;
@@ -838,6 +865,7 @@
     pairMsg = '';
     want = null;
     pendSeq = 0;
+    accepted = false;
     clearTimeout(sendTimer);
     clearTimeout(ackTimer);
     setSync('idle');
