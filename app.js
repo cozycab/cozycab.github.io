@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.4.0';
+  const APP_VERSION = '1.4.1';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -326,6 +326,8 @@
     document.querySelectorAll('#water button').forEach((b) => b.setAttribute('aria-pressed', String(known && +b.dataset.v === u.water)));
     document.querySelectorAll('#fan button').forEach((b) => b.setAttribute('aria-pressed', String(known && +b.dataset.v === u.fan)));
     $('energy-box').hidden = !hasElectric();
+    // ask once per phone, otherwise nobody finds the setting; "no" can be changed in the settings
+    $('elec-ask').hidden = !canEnergy() || hasElectric() || !hasBoxCfg() || prefs.noElec === true;
     document.querySelectorAll('#energy button').forEach((b) => b.setAttribute('aria-pressed', String(known && b.dataset.v === u.energy)));
     const el2 = /2$/.test(u.energy || '');
     $('energy-hint').textContent =
@@ -437,13 +439,7 @@
     $('btn-pair').textContent = un[0] && un[1] ? 'Gassensoren jetzt koppeln' : 'Gassensoren koppeln oder ändern';
     $('btn-pair').classList.toggle('primary', un[0] && un[1]);
     $('gas-act-box').hidden = act == null;
-    document.querySelectorAll('#s-elec button').forEach((b) =>
-    b.addEventListener('click', () => {
-      sendSet({ e: +b.dataset.v });
-      renderSettings();
-    }),
-  );
-  document.querySelectorAll('#gas-act button').forEach((btn) => {
+    document.querySelectorAll('#gas-act button').forEach((btn) => {
       btn.textContent = nm[+btn.dataset.v];
       btn.setAttribute('aria-pressed', String(act === +btn.dataset.v));
     });
@@ -1189,6 +1185,15 @@
     b.addEventListener('click', () => {
       sendSet({ e: +b.dataset.v });
       renderSettings();
+    }),
+  );
+  document.querySelectorAll('#elec-ask button').forEach((b) =>
+    b.addEventListener('click', () => {
+      if (locked()) return;
+      if (b.dataset.v === '1') return sendSet({ e: 1 });
+      prefs.noElec = true;
+      store.set(K_PREFS, prefs);
+      render();
     }),
   );
   document.querySelectorAll('#gas-act button').forEach((btn) =>

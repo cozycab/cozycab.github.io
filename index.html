@@ -325,6 +325,14 @@ dialog.sheet::backdrop{background:var(--scrim)}
         </div>
         <div class="stack ctl">
           <div>
+            <p class="row-l">Gebläse</p>
+            <div class="seg three" id="fan" role="group" aria-label="Gebläse">
+              <button data-v="1" aria-pressed="false">Eco<small>leise</small></button>
+              <button data-v="10" aria-pressed="false">High<small>schnell warm</small></button>
+              <button data-v="11" aria-pressed="false">Boost<small>maximal</small></button>
+            </div>
+          </div>
+          <div>
             <p class="row-l">Warmwasser</p>
             <div class="seg" id="water" role="group" aria-label="Warmwasser">
               <button data-v="0" aria-pressed="false">Aus</button>
@@ -334,13 +342,13 @@ dialog.sheet::backdrop{background:var(--scrim)}
             </div>
             <p class="hint">Warmwasser geht auch bei ausgeschalteter Heizung.</p>
           </div>
-          <div>
-            <p class="row-l">Gebläse</p>
-            <div class="seg three" id="fan" role="group" aria-label="Gebläse">
-              <button data-v="1" aria-pressed="false">Eco<small>leise</small></button>
-              <button data-v="10" aria-pressed="false">High<small>schnell warm</small></button>
-              <button data-v="11" aria-pressed="false">Boost<small>maximal</small></button>
+          <div id="elec-ask" hidden>
+            <p class="row-l">Kann deine Heizung auch mit Strom heizen (Combi E)?</p>
+            <div class="seg two" role="group" aria-label="Heizung mit Strom">
+              <button data-v="1">Ja</button>
+              <button data-v="0">Nein</button>
             </div>
+            <p class="hint">Bei „Ja“ kannst du hier Gas, Mix oder Strom wählen. Später änderbar in den Einstellungen.</p>
           </div>
           <div id="energy-box" hidden>
             <p class="row-l">Energie</p>
