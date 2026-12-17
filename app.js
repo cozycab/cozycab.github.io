@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.4.1';
+  const APP_VERSION = '1.4.2';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -230,15 +230,26 @@
     const [a, b] = gasLevels();
     if (a == null && b == null) return null;
     if (!h || !Array.isArray(h.gas_a) || !Array.isArray(h.gas_b) || !h.gas_step) return null;
-    const n = Math.min(h.gas_a.length, h.gas_b.length);
+    // per bottle: hours without a value (box off) are skipped, rises are bottle swaps or noise,
+    // drops below 1 % are noise until they add up
     let used = 0;
-    let span = 0;
-    for (let i = 1; i < n; i++) {
-      const p0 = (num(h.gas_a[i - 1]) || 0) + (num(h.gas_b[i - 1]) || 0);
-      const p1 = (num(h.gas_a[i]) || 0) + (num(h.gas_b[i]) || 0);
-      span += h.gas_step;
-      if (p1 < p0) used += p0 - p1; // rises are bottle swaps or noise: ignore
+    let steps = 0;
+    for (const vals of [h.gas_a, h.gas_b]) {
+      let ref = null;
+      let first = null;
+      vals.forEach((x, i) => {
+        const v = num(x);
+        if (v == null) return;
+        if (first == null) first = i;
+        steps = Math.max(steps, i - first);
+        if (ref == null || v > ref + 5) ref = v;
+        else if (v <= ref - 1) {
+          used += ref - v;
+          ref = v;
+        }
+      });
     }
+    const span = steps * h.gas_step;
     if (span < 12 * 3600) return null;
     const kgPerDay = ((used * prefs.kg) / 100) * (86400 / span);
     const left = (((a || 0) + (b || 0)) * prefs.kg) / 100;
@@ -361,7 +372,7 @@
     $('chartnow').textContent = room == null ? '' : de1(room) + ' °C';
     const host = $('chart');
     if (!h || !Array.isArray(h.room) || h.room.filter((v) => num(v) != null).length < 2) {
-      host.replaceChildren(el('p', { class: 'empty' }, 'Der Verlauf kommt, sobald die Box ihn liefert.'));
+      host.replaceChildren(el('p', { class: 'empty' }, h ? 'Der Verlauf beginnt gerade. Die erste Linie kommt nach etwa einer Stunde.' : 'Der Verlauf kommt, sobald die Box ihn liefert.'));
       return;
     }
     const vals = h.room.map(num);
