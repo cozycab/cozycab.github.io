@@ -125,6 +125,9 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .seg{display:grid;grid-template-columns:repeat(4,1fr);background:var(--glass);border-radius:14px;padding:4px;gap:4px}
 .seg.three{grid-template-columns:repeat(3,1fr)}
 .seg.two{grid-template-columns:repeat(2,1fr)}
+.seg.five{grid-template-columns:repeat(5,1fr);gap:2px}
+.seg.five button{font-size:13px;padding:6px 0}
+.seg.five button small{font-size:10.5px}
 .seg button{border:0;background:transparent;color:var(--dim);border-radius:10px;padding:6px 2px;min-height:50px;font-weight:600;font-size:13.5px;cursor:pointer;line-height:1.15}
 .seg button small{display:block;font:500 11.5px var(--f-mono);color:var(--faint);margin-top:3px}
 .seg button[aria-pressed="true"]{background:var(--seg-on);color:var(--fg);box-shadow:0 1px 3px rgba(0,0,0,.18)}
@@ -339,6 +342,17 @@ dialog.sheet::backdrop{background:var(--scrim)}
               <button data-v="11" aria-pressed="false">Boost<small>maximal</small></button>
             </div>
           </div>
+          <div id="energy-box" hidden>
+            <p class="row-l">Energie</p>
+            <div class="seg five" id="energy" role="group" aria-label="Energie">
+              <button data-v="gas" aria-pressed="false">Gas<small>nur Gas</small></button>
+              <button data-v="mix1" aria-pressed="false">Mix&nbsp;1<small>+900&nbsp;W</small></button>
+              <button data-v="mix2" aria-pressed="false">Mix&nbsp;2<small>+1800&nbsp;W</small></button>
+              <button data-v="el1" aria-pressed="false">Strom&nbsp;1<small>900&nbsp;W</small></button>
+              <button data-v="el2" aria-pressed="false">Strom&nbsp;2<small>1800&nbsp;W</small></button>
+            </div>
+            <p class="hint" id="energy-hint"></p>
+          </div>
         </div>
       </div>
 
@@ -403,6 +417,14 @@ dialog.sheet::backdrop{background:var(--scrim)}
         <button data-v="5" aria-pressed="false">5&nbsp;kg</button>
         <button data-v="11" aria-pressed="false">11&nbsp;kg</button>
       </div>
+    </div>
+    <div id="s-elec-box" hidden>
+      <p class="row-l">Heizung mit Strom (Combi E)</p>
+      <div class="seg two" id="s-elec" role="group" aria-label="Heizung mit Strom">
+        <button data-v="0" aria-pressed="false">Nein</button>
+        <button data-v="1" aria-pressed="false">Ja</button>
+      </div>
+      <p class="hint">Bei „Ja“ zeigt die App die Auswahl Gas, Mix oder Strom.</p>
     </div>
     <dl class="kv" id="s-info"></dl>
     <div class="btns demo-box" id="s-demo" hidden>
