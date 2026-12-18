@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.7.1';
+  const APP_VERSION = '1.7.2';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -279,6 +279,7 @@
   const scanLeft = () => (box.scan ? Math.max(0, Math.round(num(box.scan.left) - (Date.now() - box.scan.at) / 1000)) : 0);
   // desk test firmware: the Truma values are simulated by the box itself
   const simulated = () => !!(box.state && box.state.sim === 1);
+  const GAS_MAX_KG_H = 0.6; // a Combi 6 burns up to about 0.5 kg/h
   // days left from the consumption of the last up to 3 days of hourly history
   function reach() {
     const h = box.hist;
@@ -286,11 +287,14 @@
     if (a == null && b == null) return null;
     if (!h || !Array.isArray(h.gas_a) || !Array.isArray(h.gas_b) || !h.gas_step) return null;
     // per bottle: hours without a value (box off) are skipped, rises are bottle swaps or noise,
-    // drops below 1 % are noise until they add up
+    // drops below 1 % are noise until they add up. A drop faster than any heater can burn is the sensor correcting
+    // itself (seen: 100 -> 88 -> 100 -> 88 % with the heater off), not consumption.
+    const maxDrop = (GAS_MAX_KG_H * 100 * h.gas_step) / 3600 / prefs.kg;
     let used = 0;
     let steps = 0;
     for (const vals of [h.gas_a, h.gas_b]) {
       let ref = null;
+      let refAt = 0;
       let first = null;
       vals.forEach((x, i) => {
         const v = num(x);
@@ -299,17 +303,19 @@
         steps = Math.max(steps, i - first);
         if (ref == null || v > ref + 5) ref = v;
         else if (v <= ref - 1) {
-          used += ref - v;
+          if (ref - v <= Math.max(2, maxDrop * (i - refAt))) used += ref - v;
           ref = v;
         }
+        // every reading near the reference confirms it, so a later jump cannot hide behind a long quiet time
+        if (Math.abs(v - ref) < 2) refAt = i;
       });
     }
     const span = steps * h.gas_step;
-    if (span < 12 * 3600) return null;
+    if (span < 24 * 3600) return null;
     const kgPerDay = ((used * prefs.kg) / 100) * (86400 / span);
     const left = (((a || 0) + (b || 0)) * prefs.kg) / 100;
-    if (kgPerDay < 0.05) return { low: true };
-    return { days: left / kgPerDay };
+    if (used < 3 || kgPerDay < 0.05) return { low: true }; // too little to calculate with, resolution is 1 %
+    return { days: left / kgPerDay, over: Math.max(1, Math.round(span / 86400)) };
   }
 
   // ---------- rendering ----------
@@ -590,11 +596,11 @@
     if (un[0] && un[1]) reachEl.innerHTML = 'Noch keine Gassensoren gekoppelt<small>Tippe unten auf „Gassensoren jetzt koppeln“, die Box sucht dann deine Sensoren.</small>';
     else if (miss.length === 2) reachEl.innerHTML = 'Keine Gassensoren gefunden<small>Die Box empfängt keinen Sensor.</small>';
     else if (!known.length) reachEl.innerHTML = 'Noch keine Füllstände<small>Die Sensoren melden sich nach dem Start der Box.</small>';
-    else if (!r) reachEl.innerHTML = 'Verbrauch wird noch ermittelt<small>dafür braucht die App den Verlauf der letzten Tage</small>';
-    else if (r.low) (reachEl.innerHTML = 'Reicht noch lange<small>kaum Verbrauch in den letzten Tagen</small>'), (reachTxt = 'reicht lange');
+    else if (!r) reachEl.innerHTML = `Verbrauch wird noch ermittelt<small>dafür braucht die App mindestens 24${NB}Stunden Verlauf</small>`;
+    else if (r.low) reachEl.innerHTML = 'Zuletzt kaum Gas verbraucht<small>Wie lange es reicht, zeigt die App, sobald sie genug Verbrauch gemessen hat.</small>';
     else {
       const d = r.days < 1.5 ? 'ca. 1 Tag' : r.days > 60 ? 'über 60 Tage' : 'ca. ' + Math.round(r.days) + ' Tage';
-      reachEl.innerHTML = `Reicht ${d}<small>beide Flaschen zusammen, bei Verbrauch wie in den letzten 3&nbsp;Tagen</small>`;
+      reachEl.innerHTML = `Reicht ${d}<small>beide Flaschen zusammen, wenn du so viel verbrauchst wie ${r.over > 1 ? `in den letzten ${r.over}${NB}Tagen` : 'am letzten Tag'}</small>`;
       reachTxt = 'reicht ' + d;
     }
     const pk = $('peekgas');
