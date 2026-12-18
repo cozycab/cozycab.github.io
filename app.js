@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.6.1';
+  const APP_VERSION = '1.7.0';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -205,6 +205,52 @@
     const un = gasUnpaired();
     return [[nm[0], a, un[0]], [nm[1], b, un[1]]].filter(([, v, u]) => v == null && !u).map(([n]) => n);
   }
+  // ---------- battery (firmware A-0.9.0+, contract section 10) ----------
+  // state.bat.p has one entry per battery (null = not read lately); several batteries are wired in parallel and
+  // therefore shown as one: sum of Ah and A, mean voltage, coldest (or too hot) temperature.
+  const batPacks = () => (box.state && box.state.bat && Array.isArray(box.state.bat.p) ? box.state.bat.p : []);
+  const hasBat = () => batPacks().length > 0;
+  const BAT_STALE_MIN = 5;
+  const spread = (p) => (Array.isArray(p.c) && p.c.length ? Math.max(...p.c) - Math.min(...p.c) : 0);
+  function batTotal() {
+    const all = batPacks();
+    const p = all.filter(Boolean);
+    if (!p.length) return null;
+    const sum = (k) => p.reduce((x, y) => x + (num(y[k]) || 0), 0);
+    const ts = p.map((x) => num(x.t)).filter((v) => v != null);
+    const hot = Math.max(...ts);
+    const cap = sum('cap');
+    const at = Math.min(...p.map((x) => lastSeen() - (num(x.age) || 0) * 1000));
+    return { n: p.length, of: all.length, cap, rest: sum('rest'), soc: cap > 0 ? Math.round((100 * sum('rest')) / cap) : 0, a: sum('a'), v: sum('v') / p.length, t: !ts.length ? null : hot >= 50 ? hot : Math.min(...ts), at };
+  }
+  // Lithium batteries must not be charged at 0 °C or less, nor when very hot. Back to normal with some distance, so
+  // the hint does not flicker. The limits are those of Leopold's battery, ASSUMED for MOLL.
+  let batTemp = 'ok';
+  function tempState(t) {
+    if (t == null) return 'ok';
+    if (t <= 0) batTemp = 'cold';
+    else if (t >= 50) batTemp = 'hot';
+    else if ((batTemp === 'cold' && t >= 5) || (batTemp === 'hot' && t <= 45)) batTemp = 'ok';
+    return batTemp;
+  }
+  // what is worth saying about the single batteries, most important first
+  function duoState() {
+    const p = batPacks();
+    const miss = p.findIndex((x) => !x);
+    if (miss >= 0) {
+      const up = num(box.state.uptime);
+      if (up != null && up < GAS_GRACE_S) return ['', 'wird gerade ausgelesen …'];
+      return ['c-warn', p.every((x) => !x) ? (p.length > 1 ? 'antworten nicht' : 'antwortet nicht') : `Batterie ${miss + 1} antwortet nicht`];
+    }
+    const c = p.findIndex((x) => spread(x) >= 50);
+    if (c >= 0) return ['c-warn', (p.length > 1 ? `Batterie ${c + 1}: ` : '') + 'Zellen ungleich'];
+    if (p.length < 2) return ['c-ok', 'Zellen gleich'];
+    const socs = p.map((x) => num(x.soc) || 0);
+    if (Math.max(...socs) - Math.min(...socs) >= 10) return ['c-warn', 'unterschiedlich voll'];
+    const a = batTotal().a;
+    if (Math.abs(a) >= 3 && p.some((x) => x.a / a > 0.7)) return ['c-warn', 'teilen sich den Strom ungleich'];
+    return ['c-ok', 'Alles gleichmäßig'];
+  }
   // ---------- gas sensor pairing (firmware A-0.4.0+, contract section 9) ----------
   // only boxes that report gas_x.mac can pair; mac null = slot not paired
   const canPair = () => !!(box.state && box.state.gas_a && typeof box.state.gas_a === 'object' && 'mac' in box.state.gas_a);
@@ -282,12 +328,19 @@
     const land = wide && mqLand.matches;
     document.body.classList.toggle('wide', wide);
     document.body.classList.toggle('land', land);
+    const batt = hasBat();
+    document.body.classList.toggle('batt', batt);
+    $('tabbatt').hidden = !batt;
+    $('peek-batt').hidden = !batt;
+    if (!batt && tab === 'batt') showTab('heizung');
     if (land) $('view-gas').insertBefore($('roomcard'), $('factscard'));
+    else if (wide && batt) $('view-batt').append($('roomcard'));
     else $('view-heizung').append($('roomcard'));
     showViews();
     keepAwake();
   }
   function showViews() {
+    $('view-batt').hidden = !hasBat() || (!isWide() && tab !== 'batt');
     $('view-heizung').hidden = !isWide() && tab !== 'heizung';
     $('view-gas').hidden = !isWide() && tab !== 'gas';
   }
@@ -410,11 +463,13 @@
           : '';
     const room = num(t.room);
     $('roomnow').textContent = room == null ? '–' : de1(room) + ' °C';
-    const ph = $('peekheat');
-    ph.replaceChildren();
-    if (box.state && boxOnline() && !cpOk()) ph.append(el('span', { class: 'crit' }, 'nicht erreichbar'));
-    else ph.append((u.on ? 'an · ' + u.t + ' °C' : 'aus') + (room == null ? '' : ' · innen ' + de1(room) + ' °C'));
-    if (simulated() && boxOnline()) ph.append(el('span', { class: 'low' }, ' · Testmodus'));
+    ['peekheat', 'peekheat2'].forEach((id) => {
+      const ph = $(id);
+      ph.replaceChildren();
+      if (box.state && boxOnline() && !cpOk()) ph.append(el('span', { class: 'crit' }, 'nicht erreichbar'));
+      else ph.append((u.on ? 'an · ' + u.t + ' °C' : 'aus') + (room == null ? '' : ' · innen ' + de1(room) + ' °C'));
+      if (simulated() && boxOnline()) ph.append(el('span', { class: 'low' }, ' · Testmodus'));
+    });
 
     const s = $('sync');
     let kind = sync.kind;
@@ -564,8 +619,162 @@
     kvList($('gasfacts'), rows);
   }
 
+  // ---------- battery ----------
+  const NB = '\u00a0';
+  const deN = (v, d) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d }).replace('-', '−');
+  const sign = (v, eps) => (v > eps ? '+' : v < -eps ? '−' : '');
+  const fillCol = (p) => ({ crit: 'var(--bad)', low: 'var(--warn)', ok: 'var(--ok)', none: 'var(--faint)' })[level(p)];
+  const txtCol = (p) => ({ crit: 'c-bad', low: 'c-warn' })[level(p)] || ''; // number coloured only when yellow/red
+  function packSvg(p) {
+    const h = (64 * Math.max(0, Math.min(100, p || 0))) / 100;
+    return `<svg viewBox="0 0 60 90" aria-hidden="true"><rect x="22" y="4" width="16" height="8" rx="2" style="fill:var(--faint)"/><rect x="10" y="12" width="40" height="74" rx="7" fill="none" style="stroke:var(--faint)" stroke-width="3"/><rect x="15" y="${(82 - h).toFixed(1)}" width="30" height="${h.toFixed(1)}" rx="3" style="fill:${fillCol(p)}" opacity=".9"/></svg>`;
+  }
+  function hours(h) {
+    if (h >= 48) return `ca.${NB}${Math.round(h / 24)}${NB}Tage`;
+    if (h >= 1) return `ca.${NB}${Math.round(h)}${NB}Std.`;
+    return `ca.${NB}${Math.max(5, Math.round(h * 12) * 5)}${NB}Min.`;
+  }
+  function renderBat() {
+    if (!hasBat()) return;
+    const packs = batPacks();
+    const d = batTotal();
+    const [dc, dt] = duoState();
+    const reachEl = $('b-reach');
+    const many = packs.length > 1;
+    const pk = $('peekbatt');
+    $('b-duo').innerHTML = `<span class="ico">${packs.map((p) => packSvg(p && p.soc)).join('')}</span><span class="tx"><b>${
+      !many ? 'Details zur Batterie' : !d || d.n < d.of ? `${packs.length} Batterien · ` + packs.map((p) => (p ? Math.round(p.soc) + NB + '%' : '–')).join(' und ') : `${packs.length} Batterien · ${packs.map((p) => Math.round(p.soc)).join(' und ')}${NB}%`
+    }</b><small class="${dc}">${dt}</small></span><span class="go" aria-hidden="true">›</span>`;
+    renderBatSheet(d);
+    renderBatChart(d);
+    const flag = $('b-flag');
+    if (!d) {
+      $('b-ring').setAttribute('stroke-dashoffset', '270.18');
+      $('b-soc').textContent = '–';
+      $('b-led').className = 'led';
+      ['b-flow', 'b-a', 'b-cap', 'b-ts', 'b-now'].forEach((id) => ($(id).textContent = ''));
+      ['b-w', 'b-v', 'b-ah', 'b-t'].forEach((id) => ($(id).textContent = '–'));
+      const wait = !dc;
+      reachEl.innerHTML = wait ? 'Wird ausgelesen<small>Die ersten Werte kommen gleich.</small>' : `${many ? 'Batterien antworten' : 'Batterie antwortet'} nicht<small>Ist die MOLL-App noch verbunden?</small>`;
+      flag.hidden = true;
+      $('b-card').classList.remove('alarm', 'stale');
+      $('tabbatt').classList.remove('alert');
+      pk.textContent = wait ? 'wird ausgelesen …' : 'keine Werte';
+      kvList($('b-facts'), [['Letzte Messung', '–']]);
+      return;
+    }
+    const half = d.n < d.of;
+    const ts = tempState(d.t);
+    const flow = d.a > 0.5 ? 'chg' : d.a < -0.5 ? 'dis' : 'rest';
+    const avg = num(box.state.bat.avg) == null ? d.a : box.state.bat.avg;
+    const stale = (Date.now() - d.at) / 60000 >= BAT_STALE_MIN;
+    const crit = level(d.soc) === 'crit';
+    $('b-ring').style.stroke = fillCol(d.soc);
+    $('b-ring').setAttribute('stroke-dashoffset', (270.18 * (1 - Math.min(100, d.soc) / 100)).toFixed(1));
+    $('b-soc').innerHTML = `<span class="${txtCol(d.soc)}">${d.soc}</span><small>%</small>`;
+    $('b-led').className = 'led ' + (ts === 'ok' ? 'ok' : 'orng');
+    $('b-flow').textContent = { chg: 'lädt', dis: 'entlädt', rest: 'Ruhe' }[flow];
+    $('b-flow').className = 'f ' + { chg: 'c-ok', dis: 'c-warn', rest: 'c-dim' }[flow];
+    const tempTxt = ts === 'cold' ? 'zu kalt zum Laden' : ts === 'hot' ? 'zu heiß zum Laden' : '';
+    let r;
+    if (half) r = `Nur ${d.n} von ${d.of} Batterien lesbar<small>Ist die MOLL-App noch verbunden?</small>`;
+    else if (flow === 'chg') r = d.soc >= 97 || avg < 0.5 ? (d.soc >= 97 ? 'Gleich voll' : 'Lädt<small>Dauer wird noch ermittelt</small>') : `Voll in ${hours((d.cap - d.rest) / avg)}<small>bei Ladestrom wie zuletzt</small>`;
+    else if (avg > -0.5) r = d.soc >= 95 ? 'Voll geladen<small>gerade kaum Verbrauch</small>' : `Verbrauch gering<small>${tempTxt ? 'Batterie ist ' + tempTxt : 'kaum Strom entnommen'}</small>`;
+    else r = `<span class="${txtCol(d.soc)}">Reicht noch ${hours(d.rest / -avg)}</span><small>${crit ? 'Verbraucher sparen oder Batterie laden' : 'bei Verbrauch wie zuletzt'}</small>`;
+    reachEl.innerHTML = r;
+    const w = d.a * d.v;
+    $('b-w').innerHTML = `<span class="${flow === 'chg' ? 'c-ok' : ''}">${sign(w, 0.5)}${Math.round(Math.abs(w))}</span><small>${NB}W</small>`;
+    $('b-a').textContent = sign(d.a, 0.04) + deN(Math.abs(d.a), 1) + NB + 'A';
+    $('b-v').innerHTML = `${deN(d.v, 2)}<small>${NB}V</small>`;
+    $('b-ah').innerHTML = `${Math.round(d.rest)}<small>${NB}Ah</small>`;
+    $('b-cap').textContent = `von ${Math.round(d.cap)}${NB}Ah`;
+    $('b-t').innerHTML = d.t == null ? '–' : `<span class="${ts === 'ok' ? 'c-ok' : 'c-orng'}">${deN(d.t, 0)}</span><small>${NB}°C</small>`;
+    $('b-ts').textContent = ts === 'cold' ? 'zu kalt' : ts === 'hot' ? 'zu heiß' : '';
+    $('b-ts').className = 'sub c-orng';
+    const f = crit ? ['crit', 'fast leer'] : stale ? ['low', 'Stand ' + ago(d.at)] : half ? ['low', `${d.n} von ${d.of}`] : tempTxt ? ['use', tempTxt] : null;
+    flag.hidden = !f;
+    if (f) (flag.className = 'flag ' + f[0]), (flag.textContent = f[1]);
+    $('b-card').classList.toggle('alarm', crit);
+    $('b-card').classList.toggle('stale', stale);
+    $('tabbatt').classList.toggle('alert', crit);
+    $('b-now').textContent = d.soc + ' %';
+    pk.replaceChildren(el('span', { class: txtCol(d.soc) }, d.soc + ' %'), ` · ${{ chg: 'lädt', dis: 'entlädt', rest: 'Ruhe' }[flow]}`);
+    if (dc === 'c-warn') pk.append(el('span', { class: 'low' }, ' · ' + dt));
+    const rows = [[many ? 'Batterien' : 'Batterie', `${packs.length} × MOLL${many ? ', parallel' : ''}`], ['Letzte Messung', when(d.at) + ' Uhr']];
+    // meaning of the status bytes still unknown: shown as a code, so it can be looked up later
+    packs.forEach((p, i) => p && p.st && !/^0+$/.test(p.st) && rows.push([`Status-Code${many ? ' Batterie ' + (i + 1) : ''}`, p.st]));
+    kvList($('b-facts'), rows);
+  }
+  // the single batteries side by side
+  function renderBatSheet(t) {
+    const P = batPacks();
+    const many = P.length > 1;
+    $('bat-h').textContent = many ? 'Beide Batterien' : 'Batterie';
+    let h = '';
+    if (t && t.n === 2 && Math.abs(t.a) >= 1 && P.every((p) => p.a * t.a >= 0)) {
+      const q = Math.round((100 * P[0].a) / t.a);
+      h += `<div class="share"><p class="hint" style="margin:0">So teilen sie sich den ${t.a > 0 ? 'Ladestrom' : 'Verbrauch'}</p><div class="bar"><i style="flex:${q}">${q}${NB}%</i><i style="flex:${100 - q}">${100 - q}${NB}%</i></div></div>`;
+    } else if (t && t.n === P.length) h += '<p class="hint" style="margin:0">Gerade fließt kaum Strom.</p>';
+    if (!t || t.n < P.length) h += '<p class="hint" style="margin:0">Die Box versucht es alle 2 Minuten erneut. Solange die MOLL-App mit einer Batterie verbunden ist, kommt die Box dort nicht dran.</p>';
+    const row = (n, f) => `<tr><th scope="row">${n}</th>${P.map((p) => `<td>${p ? f(p) : '–'}</td>`).join('')}</tr>`;
+    h += `<table class="cmp"><colgroup><col class="k">${P.map(() => '<col>').join('')}</colgroup><thead><tr><td></td>${P.map((p, i) => `<th scope="col">${packSvg(p && p.soc)}<div class="pct ${p ? txtCol(p.soc) : ''}">${p ? Math.round(p.soc) + `<small>${NB}%</small>` : '–'}</div><div class="bname">Batterie${many ? ' ' + (i + 1) : ''}</div></th>`).join('')}</tr></thead><tbody>
+      ${row('Strom', (p) => sign(p.a, 0.04) + deN(Math.abs(p.a), 1) + NB + 'A')}${row('Spannung', (p) => deN(p.v, 2) + NB + 'V')}${row('Rest', (p) => `${Math.round(p.rest)} <small>von ${Math.round(p.cap)}${NB}Ah</small>`)}
+      ${row('Temperatur', (p) => `<span class="${p.t <= 0 || p.t >= 50 ? 'c-orng' : ''}">${deN(p.t, 0)}${NB}°C</span>`)}${row('Ladezyklen', (p) => Math.round(p.cyc))}
+      ${row('Zellen', (p) => {
+        const c = (p.c || []).map(Number);
+        const dv = spread(p);
+        const lo = Math.min(...c);
+        return `<div class="cb">${c.map((x) => `<i title="${deN(x / 1000, 3)} V"><b style="height:${Math.max(8, Math.min(100, (x - 2900) / 7)).toFixed(0)}%;background:${dv >= 50 && x === lo ? 'var(--warn)' : 'var(--ok)'}"></b></i>`).join('')}</div><small class="${dv >= 50 ? 'c-warn' : ''}">${dv >= 50 ? 'ungleich' : 'gleich'}, ${dv}${NB}mV</small>`;
+      })}</tbody></table>`;
+    $('bat-body').innerHTML = h;
+  }
+  function renderBatChart(d) {
+    const h = box.hist;
+    const host = $('b-chart');
+    const vals = h && Array.isArray(h.bat) ? h.bat.map(num) : [];
+    const idx = vals.map((v, i) => (v == null ? -1 : i)).filter((i) => i >= 0);
+    $('b-saldo').textContent = '';
+    if (idx.length < 2) {
+      host.replaceChildren(el('p', { class: 'empty' }, 'Der Verlauf beginnt gerade. Die erste Linie kommt nach etwa einer Stunde.'));
+      return;
+    }
+    const n = vals.length - 1;
+    const step = h.room_step || 1800;
+    const W = 300, H = isWide() ? 104 : 124, L = 30, R = 6, T = 8, B = 22;
+    const xs = (i) => L + ((W - L - R) * i) / n;
+    const ys = (v) => T + (H - T - B) * (1 - v / 100);
+    let g = '';
+    for (const v of [0, 50, 100]) g += `<line x1="${L}" x2="${W - R}" y1="${ys(v)}" y2="${ys(v)}" style="stroke:var(--line)"/><text x="${L - 5}" y="${ys(v) + 4}" text-anchor="end" font-size="12" style="fill:var(--faint);font-family:var(--f-mono)">${v}</text>`;
+    const end = (num(h.ts) || Date.now() / 1000) * 1000;
+    [[0, 'start'], [Math.round(n / 2), 'middle'], [n, 'end']].forEach(([i, a]) => (g += `<text x="${xs(i)}" y="${H - 5}" text-anchor="${a}" font-size="12" style="fill:var(--faint);font-family:var(--f-mono)">${i === n ? 'jetzt' : hhmm(end - (n - i) * step * 1000).slice(0, 2) + ' Uhr'}</text>`));
+    // separate pieces, so a time without values stays a gap
+    let area = '';
+    let line = '';
+    let run = [];
+    const flush = () => {
+      if (run.length) {
+        const pts = run.map((i) => `${xs(i).toFixed(1)} ${ys(vals[i]).toFixed(1)}`).join(' L');
+        line += 'M' + pts + ' ';
+        area += `M${xs(run[0]).toFixed(1)} ${ys(0)} L${pts} L${xs(run[run.length - 1]).toFixed(1)} ${ys(0)} Z `;
+      }
+      run = [];
+    };
+    vals.forEach((v, i) => (v == null ? flush() : run.push(i)));
+    flush();
+    const first = idx[0];
+    const last = idx[idx.length - 1];
+    const c = fillCol(vals[last]);
+    host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img">${g}<path d="${area}" style="fill:${c}" opacity=".14"/><path d="${line}" fill="none" style="stroke:${c}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${xs(last)}" cy="${ys(vals[last])}" r="4" style="fill:${c};stroke:var(--card)" stroke-width="2"/></svg>`;
+    host.firstElementChild.setAttribute('aria-label', `Ladestand der letzten 24 Stunden, zuletzt ${Math.round(vals[last])} Prozent`);
+    if (d && d.n === d.of) {
+      const ah = Math.round(((vals[last] - vals[first]) * d.cap) / 100);
+      $('b-saldo').textContent = `${Math.round(((last - first) * step) / 3600)} Std.: ${ah > 0 ? '+' : ah < 0 ? '−' : '±'}${Math.abs(ah)} Ah`;
+    }
+  }
+
   function render() {
     if (!mode) return;
+    if (document.body.classList.contains('batt') !== hasBat()) layout();
     $('name').textContent = displayName();
     // line below the logo: camper name only; the age is in the sync line and the offline banner
     $('demobar').hidden = mode !== 'demo';
@@ -573,9 +782,11 @@
     const wide = isWide();
     $('banners-top').replaceChildren(...(wide ? banners(false, true, false) : []));
     $('banners-h').replaceChildren(...banners(false, !wide));
+    $('banners-b').replaceChildren(...(wide ? [] : banners(false, true, false)));
     $('banners-g').replaceChildren(...banners(true, !wide));
     renderHeat();
     renderGas();
+    renderBat();
     renderChart();
   }
 
@@ -785,6 +996,18 @@
     }
   }
 
+  // name, current averaged over 30 min, charge 24 h ago, battery 1, battery 2
+  const DEMO_BAT = [
+    ['Entlädt', -11.8, 96, [81, -6.2, 8, [3305, 3308, 3304, 3311]], [79, -6.1, 8, [3304, 3307, 3303, 3309]]],
+    ['Lädt', 16.9, 71, [65, 9.3, 12, [3402, 3405, 3401, 3407]], [63, 9.1, 12, [3401, 3404, 3400, 3408]]],
+    ['Voll', 0, 91, [98.4, 0, 6, [3435, 3427, 3431, 3426]], [97.8, 0, 6, [3430, 3428, 3429, 3425]]],
+    ['Zu kalt zum Laden', -0.2, 62, [56, 0, -1, [3295, 3298, 3294, 3299]], [54, 0, -2, [3293, 3296, 3292, 3299]]],
+    ['Fast leer', -9.4, 38, [15, -4.9, 6, [3178, 3181, 3177, 3182]], [13, -4.9, 6, [3176, 3179, 3175, 3182]]],
+    ['Ungleich', -11.9, 92, [58, -10.4, 9, [3278, 3281, 3277, 3283]], [82, -1.6, 8, [3302, 3299, 3221, 3304]]],
+    ['Eine antwortet nicht', null, 96, [81, -6.2, 8, [3305, 3308, 3304, 3311]], null],
+    ['Keine antwortet', null, 96, null, null],
+  ];
+
   // ---------- demo box (no broker): behaves like a V1.A box ----------
   class DemoLink {
     constructor(h) {
@@ -799,6 +1022,7 @@
         gas_b: { mac: '90:7B:C6:43:24:5C', chk: 1, level: 32, temp: 3.6, batt: 36, q: 3 },
         cfg: { n: '', ga: '', gb: '', act: 1, e: 1, p1: 5, p2: 18, p3: 21 },
         truma: { cp_plus: 1, error: 0, err_code: 0, status: 3, room: 14.2, room_set: 21, room_on: 1, water: 38.5, water_set: 40, water_on: 1, fan: 1, energy: 'gas', lin_fault: 0 },
+        bat: null,
       };
       // 24 h interior: cold night, heating switched on 2 h ago
       const room = [];
@@ -814,6 +1038,16 @@
         gb.push(+(74 - (42 * i) / 71).toFixed(1));
       }
       this.hist = { ts: now, room_step: 1800, room, gas_step: 3600, gas_a: ga, gas_b: gb };
+      this.setBat(0);
+    }
+    // demo: examples for the battery view; [soc, A, °C, cells in mV] per battery, null = does not answer
+    setBat(i) {
+      this.batNo = i % DEMO_BAT.length;
+      const [, avg, from, ...p] = DEMO_BAT[this.batNo];
+      const pack = ([soc, a, t, c], k) => ({ age: 40, soc, a, v: +(c.reduce((x, y) => x + y, 0) / 1000).toFixed(2), t, tb: t + 1, cyc: 30 - k, rest: +((105 * soc) / 100).toFixed(1), cap: 105, st: '00000000', c });
+      this.s.bat = { src: 'moll', avg, p: p.map((x, k) => x && pack(x, k)) };
+      const now = p.filter(Boolean).reduce((x, y, _, all) => x + y[0] / all.length, 0);
+      this.hist.bat = Array.from({ length: 48 }, (_, k) => +(from + ((now - from) * k) / 47).toFixed(1));
     }
     start() {
       this.h.conn('up');
@@ -1196,6 +1430,7 @@
   document.querySelectorAll('#fan button').forEach((b) => b.addEventListener('click', () => change((s) => (s.fan = +b.dataset.v))));
   document.querySelectorAll('#energy button').forEach((b) => b.addEventListener('click', () => change((s) => ((s.energy = b.dataset.v), (s.energySet = true)))));
 
+  $('b-duo').addEventListener('click', () => $('dlg-batt').showModal());
   $('btn-demo').addEventListener('click', startDemo);
   $('btn-scan').addEventListener('click', openScanner);
   $('demo-setup').addEventListener('click', toSetup);
@@ -1264,6 +1499,7 @@
           ['WLAN-Signal', num(s.rssi) != null ? s.rssi + ' dBm' : '–'],
           ['CP plus', t.cp_plus === 1 ? 'erkannt' : t.cp_plus === 0 ? 'nicht erkannt' : '–'],
         ];
+    if (hasBat()) rows.push(['Batterien', batPacks().filter(Boolean).length + ' von ' + batPacks().length + ' gelesen']);
     if (canPair()) rows.push(['Gassensoren', pairedMacs().filter(Boolean).length + ' von 2 gekoppelt']);
     kvList($('s-info'), rows);
     $('s-awake-box').hidden = !isTablet();
@@ -1274,6 +1510,7 @@
     if (link instanceof DemoLink) {
       $('s-demo-off').textContent = link.off ? 'Box wieder online schalten' : 'Box offline schalten';
       $('s-demo-gas').textContent = link.gasLow ? 'Gas wieder normal' : 'Gas fast leer';
+      $('s-demo-bat').textContent = 'Batterie: ' + DEMO_BAT[(link.batNo + 1) % DEMO_BAT.length][0];
       $('s-demo-cut').textContent = link.cut ? 'Sensoren wieder verbinden' : 'Heizung und Gassensoren trennen';
     }
     $('s-ver').textContent = `App ${APP_VERSION}`;
@@ -1343,6 +1580,13 @@
   });
   $('s-demo-cut').addEventListener('click', () => {
     if (link instanceof DemoLink) link.setCut(!link.cut);
+    renderSettings();
+  });
+  $('s-demo-bat').addEventListener('click', () => {
+    if (link instanceof DemoLink) {
+      link.setBat(link.batNo + 1);
+      link.emit();
+    }
     renderSettings();
   });
   $('s-rescan').addEventListener('click', () => {

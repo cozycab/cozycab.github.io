@@ -25,7 +25,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Outfit:wght@800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap">
 <style>
-/* Mobile-first PWA: two tabs (Heizung / Gas), bottom tab bar, settings and scanner as sheets.
+/* Mobile-first PWA: tabs (Heizung / Gas, plus Batterie if the box reads one), bottom tab bar, settings and scanner as sheets.
    Only theme tokens are used for colours, so light and dark mode both work. */
 :root{
   --bg:#e9edf1; --app:#f7f9fb; --card:#ffffff; --line:#d3dbe3; --fg:#18222d; --dim:#4f5d6b; --faint:#667381;
@@ -187,7 +187,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .wide #demobar,.wide #banners-top{grid-column:1/-1}
 .wide #demobar{margin:0}
 .wide .view,.wide .view > *{min-width:0}
-.wide #banners-top:empty,.wide #banners-h:empty,.wide #banners-g:empty{display:none}
+.wide #banners-top:empty,.wide #banners-h:empty,.wide #banners-g:empty,.wide #banners-b:empty{display:none}
 #banners-top,#banners-h,#banners-g{display:grid;gap:10px}
 /* landscape: heating | gas | temperature chart above the gas facts */
 .wide.land .views{grid-template-columns:1.05fr 2fr}
@@ -198,6 +198,75 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .wide.land #roomcard{grid-area:2/2}
 .wide.land #factscard{grid-area:3/2}
 .wide #gas-act-box{margin-top:14px}
+/* with a battery (body.batt): landscape battery | heating | gas, portrait battery + temperature | heating + gas.
+   Fixed rows without row gap, so a hidden demo bar or banner leaves no hole; the last row takes the spare height. */
+.batt .tabs{grid-template-columns:repeat(3,1fr)}
+.wide.batt .views{gap:0 14px;grid-template-rows:auto auto auto 1fr}
+.wide.batt #demobar{grid-row:1;margin-bottom:14px}
+.wide.batt #banners-top{grid-row:2;margin-bottom:14px}
+.wide.batt #view-batt{grid-area:3/1/5/2}
+.wide.batt #view-heizung{grid-area:3/2;margin-bottom:14px}
+.wide.batt #view-gas{grid-area:4/2}
+.wide.land.batt .views{grid-template-columns:1.05fr 1fr .95fr}
+.wide.land.batt #view-heizung{grid-area:3/2/5/3}
+.wide.land.batt #view-gas{grid-area:3/3/5/4;grid-template-columns:1fr;grid-template-rows:none;gap:12px}
+.wide.land.batt #view-gas > *{grid-area:auto;margin-bottom:0}
+.wide.batt #batfactscard{display:none}
+/* ---- battery ---- */
+.bat-main{display:flex;align-items:center;gap:16px}
+.bat-main .reach{margin:0;flex:1;min-width:0;text-wrap:balance}
+.bring{position:relative;width:132px;height:132px;flex:none}
+.bring svg{width:100%;height:100%;display:block}
+.bring .c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.bring .p{font:800 38px/1 var(--f-display);font-variant-numeric:tabular-nums}
+.bring .p small{font-size:17px;color:var(--dim);font-weight:700}
+.bring .f{font:600 11px var(--f-mono);letter-spacing:.06em;text-transform:uppercase;margin-top:6px}
+.led{width:11px;height:11px;border-radius:50%;background:var(--faint);margin:0 0 7px}
+.led.ok{background:var(--ok);box-shadow:0 0 6px 1px color-mix(in srgb,var(--ok) 60%,transparent)}
+.led.orng{background:var(--ember);box-shadow:0 0 8px 2px color-mix(in srgb,var(--ember) 70%,transparent)}
+.bstat{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0 0}
+.bstat div{border:1px solid var(--line);border-radius:14px;padding:8px 10px;min-width:0}
+.bstat dt{font:500 11px var(--f-mono);text-transform:uppercase;letter-spacing:.04em;color:var(--dim)}
+.bstat dd{margin:3px 0 0;font:700 19px/1.15 var(--f-display);font-variant-numeric:tabular-nums;white-space:nowrap}
+.bstat dd small{font-size:13px;color:var(--dim);font-weight:600}
+.bstat .sub{display:block;font:500 12px var(--f-body);color:var(--dim);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.c-ok{color:var(--ok-text)!important} .c-warn{color:var(--warn-text)!important} .c-bad{color:var(--bad-text)!important} .c-orng{color:var(--ember-text)!important} .c-dim{color:var(--dim)}
+.stale .bat-main,.stale .bstat{opacity:.5}
+/* one row for the single batteries, opens the comparison sheet */
+.duo{display:flex;align-items:center;gap:12px;width:100%;margin-top:10px;border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.duo .ico{display:flex;gap:3px;flex:none}
+.duo .ico svg{width:18px;height:auto;display:block}
+.duo .tx{flex:1;min-width:0}
+.duo b{display:block;font:700 15px/1.25 var(--f-body)}
+.duo small{display:block;font:500 13px/1.3 var(--f-body);color:var(--dim);margin-top:1px}
+.duo .go{color:var(--faint);font-size:22px;line-height:1}
+dialog.sheet#dlg-batt{max-width:560px}
+#bat-body{display:grid;gap:14px}
+.share .bar{display:flex;gap:3px;height:34px;margin-top:8px}
+.share .bar i{display:flex;align-items:center;justify-content:center;font:700 13px var(--f-body);font-style:normal;background:var(--ember-soft);color:var(--fg);min-width:44px;white-space:nowrap}
+.share .bar i:first-child{border-radius:10px 3px 3px 10px}
+.share .bar i:last-child{border-radius:3px 10px 10px 3px}
+.cmp{width:100%;color:var(--fg);border-collapse:collapse;table-layout:fixed}
+.cmp col.k{width:31%}
+.cmp th,.cmp td{padding:8px 4px;border-top:1px solid var(--line);text-align:center;font:600 16px/1.2 var(--f-body);font-variant-numeric:tabular-nums}
+.cmp thead td{border:0}
+.cmp thead th{border-top:0;padding-top:0;vertical-align:bottom}
+.cmp th[scope=row]{text-align:left;font:500 13px/1.25 var(--f-body);color:var(--dim)}
+.cmp thead svg{width:36px;height:auto;display:block;margin:0 auto 6px}
+.cmp thead .pct{font-size:26px}
+.cmp thead .bname{margin-top:2px}
+.cmp td small{font-size:12px;color:var(--dim);font-weight:500}
+.cmp .cb{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:3px;max-width:150px;margin:0 auto 5px}
+.cmp .cb i{display:block;position:relative;height:34px;border-radius:4px;background:var(--line);overflow:hidden}
+.cmp .cb i b{position:absolute;left:0;right:0;bottom:0}
+.saldo{font:500 13px var(--f-body);color:var(--dim);margin:6px 0 0}
+.wide.land .bstat{grid-template-columns:repeat(4,1fr);gap:6px;margin-top:12px}
+.wide.land .bstat div{padding:7px 8px}
+.wide.land .bstat dt{font-size:10px;letter-spacing:0}
+.wide.land .bstat dd{font-size:17px}
+.wide .bring{width:118px;height:118px}
+.wide .bring .p{font-size:34px}
+.wide .bat-main .reach{font-size:23px}
 .card.alarm{border-color:var(--bad);box-shadow:inset 0 0 0 1px var(--bad)}
 
 /* ---- setup / welcome ---- */
@@ -329,10 +398,42 @@ dialog.sheet::backdrop{background:var(--scrim)}
     <!-- Tablet only: messages that concern the whole box (on phones they are shown inside each view) -->
     <div id="banners-top"></div>
 
+    <!-- Batterie (only if the box reads a battery) -->
+    <section class="view" id="view-batt" aria-label="Batterie" hidden>
+      <div id="banners-b"></div>
+      <button class="peek" data-goto="heizung"><span>Heizung <b id="peekheat2">–</b></span><span class="go" aria-hidden="true">›</span></button>
+      <div class="card" id="b-card">
+        <div class="card-h"><p class="label">Bordbatterie</p><span class="flag" id="b-flag" style="margin:0" hidden></span></div>
+        <div class="bat-main">
+          <div class="bring">
+            <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" fill="none" style="stroke:var(--line)" stroke-width="8"/><circle id="b-ring" cx="50" cy="50" r="43" fill="none" stroke-width="8" stroke-linecap="round" stroke-dasharray="270.18" stroke-dashoffset="270.18" transform="rotate(-90 50 50)"/></svg>
+            <div class="c"><div class="led" id="b-led"></div><div class="p" id="b-soc">–</div><div class="f" id="b-flow"></div></div>
+          </div>
+          <p class="reach" id="b-reach">–</p>
+        </div>
+        <dl class="bstat">
+          <div><dt>Leistung</dt><dd id="b-w">–</dd><span class="sub" id="b-a"></span></div>
+          <div><dt>Spannung</dt><dd id="b-v">–</dd></div>
+          <div><dt>Rest</dt><dd id="b-ah">–</dd><span class="sub" id="b-cap"></span></div>
+          <div><dt>Temperatur</dt><dd id="b-t">–</dd><span class="sub" id="b-ts"></span></div>
+        </dl>
+        <button class="duo" id="b-duo" type="button" aria-haspopup="dialog"></button>
+      </div>
+      <div class="card chart">
+        <div class="card-h"><p class="label">Ladestand · 24&nbsp;Std.</p><span class="now" id="b-now"></span></div>
+        <div id="b-chart"></div>
+        <p class="saldo" id="b-saldo"></p>
+      </div>
+      <div class="card" id="batfactscard">
+        <dl class="facts" id="b-facts"></dl>
+      </div>
+    </section>
+
     <!-- Heizung -->
     <section class="view" id="view-heizung" aria-label="Heizung">
       <div id="banners-h"></div>
       <button class="peek" data-goto="gas"><span>Gas <b id="peekgas">–</b></span><span class="go" aria-hidden="true">›</span></button>
+      <button class="peek" data-goto="batt" id="peek-batt" hidden><span>Batterie <b id="peekbatt">–</b></span><span class="go" aria-hidden="true">›</span></button>
 
       <div class="card heat" id="heat">
         <div class="card-h">
@@ -420,6 +521,10 @@ dialog.sheet::backdrop{background:var(--scrim)}
   </div>
 
   <nav class="tabs pad-x" id="tabs" aria-label="Ansichten" hidden>
+    <button class="tab" data-tab="batt" id="tabbatt" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2h6v2h1.5A1.5 1.5 0 0 1 18 5.5v15a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 20.5v-15A1.5 1.5 0 0 1 7.5 4H9V2zm3.8 5.5-4.1 6.1h2.7l-.7 4.9 4.5-6.6h-2.8l.4-4.4z" style="fill:currentColor"/></svg>
+      Batterie<span class="badge" aria-label="Batterie fast leer"></span>
+    </button>
     <button class="tab" data-tab="heizung" aria-current="page">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c.6 3-1.8 4.6-1.8 7 0 1.3.9 2.3 2 2.3s1.9-.9 1.9-2.1c0-.7-.2-1.3-.5-1.9 2.6 1.3 4.4 4 4.4 7A6 6 0 0 1 6 14.6c0-4.5 3.4-6.8 6-12.1z" style="fill:currentColor"/></svg>
       Heizung
@@ -486,12 +591,21 @@ dialog.sheet::backdrop{background:var(--scrim)}
       <button class="btn" id="s-demo-off">Box offline schalten</button>
       <button class="btn" id="s-demo-gas">Gas fast leer</button>
       <button class="btn" id="s-demo-cut">Heizung und Gassensoren trennen</button>
+      <button class="btn" id="s-demo-bat"></button>
     </div>
     <div class="btns">
       <button class="btn" id="s-rescan">Andere Box einrichten (QR scannen)</button>
       <button class="btn danger" id="s-remove">Diese Box entfernen</button>
     </div>
     <p class="ver" id="s-ver"></p>
+  </div>
+</dialog>
+
+<!-- ===== Single batteries ===== -->
+<dialog class="sheet" id="dlg-batt" aria-labelledby="bat-h">
+  <div class="sheet-in">
+    <div class="sheet-h"><h2 id="bat-h">Beide Batterien</h2><button class="icon-btn" data-close aria-label="Schließen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z" style="fill:currentColor"/></svg></button></div>
+    <div id="bat-body"></div>
   </div>
 </dialog>
 
