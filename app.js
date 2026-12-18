@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.7.0';
+  const APP_VERSION = '1.7.1';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -212,6 +212,10 @@
   const hasBat = () => batPacks().length > 0;
   const BAT_STALE_MIN = 5;
   const spread = (p) => (Array.isArray(p.c) && p.c.length ? Math.max(...p.c) - Math.min(...p.c) : 0);
+  // LFP cells drift apart by themselves when nearly full or nearly empty, a small gap only means something in between.
+  // Outside that range only a big gap counts. Limits are ASSUMED.
+  const cellsMid = (p) => p.soc >= 20 && p.soc <= 90;
+  const cellsBad = (p) => spread(p) >= (cellsMid(p) ? 50 : 300);
   function batTotal() {
     const all = batPacks();
     const p = all.filter(Boolean);
@@ -242,9 +246,9 @@
       if (up != null && up < GAS_GRACE_S) return ['', 'wird gerade ausgelesen …'];
       return ['c-warn', p.every((x) => !x) ? (p.length > 1 ? 'antworten nicht' : 'antwortet nicht') : `Batterie ${miss + 1} antwortet nicht`];
     }
-    const c = p.findIndex((x) => spread(x) >= 50);
+    const c = p.findIndex(cellsBad);
     if (c >= 0) return ['c-warn', (p.length > 1 ? `Batterie ${c + 1}: ` : '') + 'Zellen ungleich'];
-    if (p.length < 2) return ['c-ok', 'Zellen gleich'];
+    if (p.length < 2) return ['c-ok', 'Zellen in Ordnung'];
     const socs = p.map((x) => num(x.soc) || 0);
     if (Math.max(...socs) - Math.min(...socs) >= 10) return ['c-warn', 'unterschiedlich voll'];
     const a = batTotal().a;
@@ -724,7 +728,9 @@
         const c = (p.c || []).map(Number);
         const dv = spread(p);
         const lo = Math.min(...c);
-        return `<div class="cb">${c.map((x) => `<i title="${deN(x / 1000, 3)} V"><b style="height:${Math.max(8, Math.min(100, (x - 2900) / 7)).toFixed(0)}%;background:${dv >= 50 && x === lo ? 'var(--warn)' : 'var(--ok)'}"></b></i>`).join('')}</div><small class="${dv >= 50 ? 'c-warn' : ''}">${dv >= 50 ? 'ungleich' : 'gleich'}, ${dv}${NB}mV</small>`;
+        const bad = cellsBad(p);
+        const txt = bad ? 'ungleich' : dv < 50 ? 'gleich' : 'noch ok';
+        return `<div class="cb">${c.map((x) => `<i title="${deN(x / 1000, 3)} V"><b style="height:${Math.max(8, Math.min(100, (x - 2900) / 7)).toFixed(0)}%;background:${bad && x === lo ? 'var(--warn)' : 'var(--ok)'}"></b></i>`).join('')}</div><small class="${bad ? 'c-warn' : ''}">${txt}, ${dv}${NB}mV</small>`;
       })}</tbody></table>`;
     $('bat-body').innerHTML = h;
   }
@@ -1000,7 +1006,7 @@
   const DEMO_BAT = [
     ['Entlädt', -11.8, 96, [81, -6.2, 8, [3305, 3308, 3304, 3311]], [79, -6.1, 8, [3304, 3307, 3303, 3309]]],
     ['Lädt', 16.9, 71, [65, 9.3, 12, [3402, 3405, 3401, 3407]], [63, 9.1, 12, [3401, 3404, 3400, 3408]]],
-    ['Voll', 0, 91, [98.4, 0, 6, [3435, 3427, 3431, 3426]], [97.8, 0, 6, [3430, 3428, 3429, 3425]]],
+    ['Voll', 0, 91, [98.4, 0, 6, [3435, 3427, 3431, 3426]], [98.7, 0, 6, [3374, 3449, 3447, 3448]]],
     ['Zu kalt zum Laden', -0.2, 62, [56, 0, -1, [3295, 3298, 3294, 3299]], [54, 0, -2, [3293, 3296, 3292, 3299]]],
     ['Fast leer', -9.4, 38, [15, -4.9, 6, [3178, 3181, 3177, 3182]], [13, -4.9, 6, [3176, 3179, 3175, 3182]]],
     ['Ungleich', -11.9, 92, [58, -10.4, 9, [3278, 3281, 3277, 3283]], [82, -1.6, 8, [3302, 3299, 3221, 3304]]],
