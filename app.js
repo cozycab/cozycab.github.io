@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.5.0';
+  const APP_VERSION = '1.6.0';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -123,6 +123,7 @@
   let cfgSeq = 0;
   let cfgTimer = null;
   let cfgMsg = null; // null | 'busy' | 'ok' | error text
+  let cfgPre = false; // the last change was a quick button: show its result there
   // gas sensor pairing (cmd "pair", list on topic scan)
   let pairSeq = 0;
   let pairTimer = null;
@@ -182,6 +183,10 @@
   // energy source: needs firmware A-0.6.0+ and a Combi E (set in the settings or detected by the box)
   const canEnergy = () => truma().energy !== undefined;
   const hasElectric = () => canEnergy() && num(boxCfg().e) === 1;
+  // quick buttons (frost protection, economy, comfort): stored in the box from firmware A-0.8.0 on, fixed values before
+  const PRESETS = { p1: 5, p2: 18, p3: 21 };
+  const canPresets = () => hasBoxCfg() && num(box.state.cfg.p1) != null;
+  const preset = (k) => num(boxCfg()[k]) || PRESETS[k];
   const activeGas = () => (hasBoxCfg() ? (num(boxCfg().act) === 1 ? 1 : 0) : null);
   const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const level = (p) => (p == null ? 'none' : p <= 20 ? 'crit' : p <= 40 ? 'low' : 'ok');
@@ -387,7 +392,11 @@
     $('power').setAttribute('aria-checked', String(known && u.on));
     $('pwtxt').textContent = !known ? '–' : u.on ? 'An' : 'Aus';
     $('setcap').textContent = !known || u.on ? 'Solltemperatur' : 'Heizung aus';
-    document.querySelectorAll('.chip').forEach((c) => c.setAttribute('aria-pressed', String(known && u.on && +c.dataset.t === u.t)));
+    document.querySelectorAll('.chip').forEach((c) => {
+      const v = preset(c.dataset.p);
+      c.querySelector('small').textContent = v + '\u00a0°C';
+      c.setAttribute('aria-pressed', String(known && u.on && v === u.t));
+    });
     document.querySelectorAll('#water button').forEach((b) => b.setAttribute('aria-pressed', String(known && +b.dataset.v === u.water)));
     document.querySelectorAll('#fan button').forEach((b) => b.setAttribute('aria-pressed', String(known && +b.dataset.v === u.fan)));
     $('energy-box').hidden = !hasElectric();
@@ -623,10 +632,11 @@
 
   function cfgText(idle) {
     if (cfgMsg === 'busy') return 'Wird in der Box gespeichert …';
-    if (cfgMsg === 'ok') return 'In der Box gespeichert, gilt für alle Handys.';
+    if (cfgMsg === 'ok') return 'In der Box gespeichert, gilt auf allen Geräten.';
     return cfgMsg || idle;
   }
   function sendSet(obj) {
+    cfgPre = Object.keys(obj).some((k) => k in PRESETS);
     if (!boxOnline() || !link) {
       cfgMsg = 'Box nicht erreichbar, nichts gespeichert.';
       return render();
@@ -779,7 +789,7 @@
         dev: 'cozycab-demo', var: 'V2.A', fw: '4.0.0-demo', ts: now, cmd_seq: 0, rssi: -64, pair: 0, gas_src: 'levelcontrol',
         gas_a: { mac: 'D8:B6:73:8A:E1:86', chk: 1, level: 94, temp: 3.5, batt: 41, q: 3 },
         gas_b: { mac: '90:7B:C6:43:24:5C', chk: 1, level: 32, temp: 3.6, batt: 36, q: 3 },
-        cfg: { n: '', ga: '', gb: '', act: 1, e: 1 },
+        cfg: { n: '', ga: '', gb: '', act: 1, e: 1, p1: 5, p2: 18, p3: 21 },
         truma: { cp_plus: 1, error: 0, err_code: 0, status: 3, room: 14.2, room_set: 21, room_on: 1, water: 38.5, water_set: 40, water_on: 1, fan: 1, energy: 'gas', lin_fault: 0 },
       };
       // 24 h interior: cold night, heating switched on 2 h ago
@@ -1172,7 +1182,7 @@
   $('power').addEventListener('click', () => change((s) => (s.on = !s.on)));
   $('minus').addEventListener('click', () => change((s) => ((s.t = Math.max(5, s.t - 1)), (s.on = true))));
   $('plus').addEventListener('click', () => change((s) => ((s.t = Math.min(30, s.t + 1)), (s.on = true))));
-  document.querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => change((s) => ((s.t = +c.dataset.t), (s.on = true)))));
+  document.querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => change((s) => ((s.t = preset(c.dataset.p)), (s.on = true)))));
   document.querySelectorAll('#water button').forEach((b) => b.addEventListener('click', () => change((s) => (s.water = +b.dataset.v))));
   document.querySelectorAll('#fan button').forEach((b) => b.addEventListener('click', () => change((s) => (s.fan = +b.dataset.v))));
   document.querySelectorAll('#energy button').forEach((b) => b.addEventListener('click', () => change((s) => ((s.energy = b.dataset.v), (s.energySet = true)))));
@@ -1197,6 +1207,15 @@
   $('dlg-scan').addEventListener('close', closeScanner);
 
   // settings sheet
+  for (const k of Object.keys(PRESETS)) {
+    for (let t = 5; t <= 30; t++) $('s-' + k).append(el('option', { value: t }, t + '\u00a0°C'));
+    $('s-' + k).addEventListener('change', () => {
+      sendSet({ [k]: +$('s-' + k).value });
+      renderSettings();
+    });
+  }
+  // result of the last change, shown next to the setting it belongs to
+  const setText = (pre, idle) => (cfgPre === pre ? cfgText(idle) : idle);
   function renderSettings() {
     const bc = boxCfg();
     const ok = hasBoxCfg();
@@ -1205,8 +1224,17 @@
     $('s-gb').value = bc.gb || '';
     ['s-name', 's-ga', 's-gb'].forEach((f) => ($(f).disabled = !ok));
     $('s-cfg-msg').textContent = ok
-      ? cfgText('Name und Flaschennamen werden in der Box gespeichert und gelten für alle Handys.')
+      ? setText(false, 'Name und Flaschennamen werden in der Box gespeichert und gelten auf allen Geräten.')
       : 'Ändern geht, sobald die Box verbunden ist.';
+    Object.keys(PRESETS).forEach((k) => {
+      $('s-' + k).value = String(preset(k));
+      $('s-' + k).disabled = !canPresets();
+    });
+    $('s-pre-msg').textContent = canPresets()
+      ? setText(true, 'Ändert nur die Tasten. Die laufende Heizung bleibt, wie sie ist.')
+      : ok
+        ? 'Einstellbar, sobald die Box ihr nächstes Update hat.'
+        : 'Ändern geht, sobald die Box verbunden ist.';
     document.querySelectorAll('#s-kg button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.v === prefs.kg)));
     document.querySelectorAll('#s-theme button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === prefs.theme)));
     $('s-elec-box').hidden = !canEnergy();

@@ -221,6 +221,11 @@ details.manual[open] summary::after{transform:rotate(90deg)}
 .field label{font-size:13px;color:var(--dim)}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .field input{width:100%;min-height:46px;border:1px solid var(--line);border-radius:12px;background:var(--app);padding:10px 12px;font-size:16px}
+.trio{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.trio .field{min-width:0}
+#s-presets{display:grid;gap:8px}
+.field select{width:100%;min-height:46px;border:1px solid var(--line);border-radius:12px;background:var(--app);color:var(--fg);padding:8px 10px;font:600 16px var(--f-body)}
+.field select:disabled{opacity:.55}
 .err-msg{color:var(--bad-text);font-size:13.5px;margin:0}
 
 /* ---- sheets (dialog) ---- */
@@ -342,9 +347,9 @@ dialog.sheet::backdrop{background:var(--scrim)}
         <div class="room">Innen aktuell <b id="roomnow">–</b></div>
         <div class="sync idle" id="sync" aria-live="polite"><span class="dot"></span><span id="synctxt">Noch kein Stand</span></div>
         <div class="chips ctl" role="group" aria-label="Schnellwahl">
-          <button class="chip" data-t="5" aria-pressed="false">Frostschutz<small>5&nbsp;°C</small></button>
-          <button class="chip" data-t="18" aria-pressed="false">Sparsam<small>18&nbsp;°C</small></button>
-          <button class="chip" data-t="21" aria-pressed="false">Wohlfühlen<small>21&nbsp;°C</small></button>
+          <button class="chip" data-p="p1" aria-pressed="false">Frostschutz<small>5&nbsp;°C</small></button>
+          <button class="chip" data-p="p2" aria-pressed="false">Sparsam<small>18&nbsp;°C</small></button>
+          <button class="chip" data-p="p3" aria-pressed="false">Wohlfühlen<small>21&nbsp;°C</small></button>
         </div>
         <div class="stack ctl">
           <div>
@@ -434,6 +439,16 @@ dialog.sheet::backdrop{background:var(--scrim)}
     <div class="field" id="s-gas-names"><label for="s-ga">Namen der Gasflaschen</label>
       <div class="pair"><input id="s-ga" maxlength="14" placeholder="Links" aria-label="Name der ersten Flasche"><input id="s-gb" maxlength="14" placeholder="Rechts" aria-label="Name der zweiten Flasche"></div>
       <p class="hint" id="s-cfg-msg"></p></div>
+    <div id="s-presets">
+      <p class="row-l">Schnelltasten der Heizung</p>
+      <div class="trio">
+        <div class="field"><label for="s-p1">Frostschutz</label><select id="s-p1"></select></div>
+        <div class="field"><label for="s-p2">Sparsam</label><select id="s-p2"></select></div>
+        <div class="field"><label for="s-p3">Wohlfühlen</label><select id="s-p3"></select></div>
+      </div>
+      <p class="hint" id="s-pre-msg" aria-live="polite"></p>
+      <p class="hint">Der Frostwächter von Truma misst direkt am Ablassventil und öffnet bei etwa 3&nbsp;°C. Ist es dort kälter als im Innenraum, stell „Frostschutz“ höher.</p>
+    </div>
     <div>
       <p class="row-l">Darstellung</p>
       <div class="seg three" id="s-theme" role="group" aria-label="Darstellung">
