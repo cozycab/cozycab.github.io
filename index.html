@@ -57,7 +57,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none !important}
 :focus-visible{outline:2px solid var(--ember);outline-offset:2px}
 
-/* ---- shell: one centred phone-width column; on wide screens framed by side borders ---- */
+/* ---- shell: one centred phone-width column; from 700 px on body.wide shows all views at once (see "tablet") ---- */
 .app{position:relative;max-width:460px;min-height:100vh;min-height:100dvh;margin:0 auto;background:var(--app);display:flex;flex-direction:column}
 @media (min-width:600px){.app{border-left:1px solid var(--line);border-right:1px solid var(--line)}}
 .pad-x{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
@@ -180,6 +180,26 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .tab .badge{position:absolute;top:8px;left:calc(50% + 8px);width:10px;height:10px;border-radius:50%;background:var(--bad);border:2px solid var(--card);display:none}
 .tab.alert .badge{display:block}
 
+/* ---- tablet: body.wide = all views side by side, no tabs; body.land = landscape (classes set by layout() in app.js) ---- */
+.wide .app{max-width:1280px}
+.wide .tabs,.wide .peek{display:none}
+.wide .views{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start;align-content:start}
+.wide #demobar,.wide #banners-top{grid-column:1/-1}
+.wide #demobar{margin:0}
+.wide .view,.wide .view > *{min-width:0}
+.wide #banners-top:empty,.wide #banners-h:empty,.wide #banners-g:empty{display:none}
+#banners-top,#banners-h,#banners-g{display:grid;gap:10px}
+/* landscape: heating | gas | temperature chart above the gas facts */
+.wide.land .views{grid-template-columns:1.05fr 2fr}
+.wide.land #view-gas{grid-template-columns:1fr 1fr;grid-template-rows:auto auto auto 1fr;gap:0 14px;align-items:start}
+.wide.land #banners-g{grid-area:1/1/2/-1}
+.wide.land #banners-g,.wide.land #roomcard{margin-bottom:12px}
+.wide.land #gascard{grid-area:2/1/5/2}
+.wide.land #roomcard{grid-area:2/2}
+.wide.land #factscard{grid-area:3/2}
+.wide #gas-act-box{margin-top:14px}
+.card.alarm{border-color:var(--bad);box-shadow:inset 0 0 0 1px var(--bad)}
+
 /* ---- setup / welcome ---- */
 .setup{flex:1;display:flex;flex-direction:column;justify-content:center;gap:18px;padding-top:max(32px,env(safe-area-inset-top,0px));padding-bottom:max(32px,env(safe-area-inset-bottom,0px))}
 .setup .logo{display:flex;align-items:center;gap:12px}
@@ -301,6 +321,9 @@ dialog.sheet::backdrop{background:var(--scrim)}
   <div class="views pad-x" id="views" hidden>
     <div class="demo-bar" id="demobar" hidden><span><b>Demo</b> · Testdaten, es wird nichts gesendet.</span><button id="demo-setup">Echte Box einrichten</button></div>
 
+    <!-- Tablet only: messages that concern the whole box (on phones they are shown inside each view) -->
+    <div id="banners-top"></div>
+
     <!-- Heizung -->
     <section class="view" id="view-heizung" aria-label="Heizung">
       <div id="banners-h"></div>
@@ -364,7 +387,7 @@ dialog.sheet::backdrop{background:var(--scrim)}
         </div>
       </div>
 
-      <div class="card chart">
+      <div class="card chart" id="roomcard">
         <div class="card-h"><p class="label">Innen · 24&nbsp;Std.</p><span class="now" id="chartnow"></span></div>
         <div id="chart"></div>
       </div>
@@ -374,7 +397,7 @@ dialog.sheet::backdrop{background:var(--scrim)}
     <section class="view" id="view-gas" aria-label="Gas" hidden>
       <div id="banners-g"></div>
       <button class="peek" data-goto="heizung"><span>Heizung <b id="peekheat">–</b></span><span class="go" aria-hidden="true">›</span></button>
-      <div class="card">
+      <div class="card" id="gascard">
         <p class="label">Gasvorrat</p>
         <p class="reach" id="reach">–</p>
         <div class="bottles" id="bottles"></div>
@@ -385,7 +408,7 @@ dialog.sheet::backdrop{background:var(--scrim)}
         </div>
         <div class="pair-entry" id="pair-entry" hidden><button class="btn" id="btn-pair">Gassensoren koppeln</button></div>
       </div>
-      <div class="card">
+      <div class="card" id="factscard">
         <dl class="facts" id="gasfacts"></dl>
       </div>
     </section>
@@ -418,6 +441,14 @@ dialog.sheet::backdrop{background:var(--scrim)}
         <button data-v="light" aria-pressed="false">Hell</button>
         <button data-v="dark" aria-pressed="false">Dunkel</button>
       </div>
+    </div>
+    <div id="s-awake-box" hidden>
+      <p class="row-l">Display anlassen</p>
+      <div class="seg two" id="s-awake" role="group" aria-label="Display anlassen">
+        <button data-v="0" aria-pressed="false">Nein</button>
+        <button data-v="1" aria-pressed="false">Ja</button>
+      </div>
+      <p class="hint">Bei „Ja“ bleibt das Tablet an, solange die App offen ist. Am besten am Ladekabel.</p>
     </div>
     <div>
       <p class="row-l">Flaschengröße</p>

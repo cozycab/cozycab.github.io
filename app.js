@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.4.2';
+  const APP_VERSION = '1.5.0';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -263,11 +263,61 @@
     const main = which === 'main';
     $('setup').hidden = main;
     ['top', 'views', 'tabs'].forEach((id) => ($(id).hidden = !main));
+    layout();
   }
+
+  // ---------- tablet layout ----------
+  // Decided by the window width, not by the device: phone = one view + tabs, from 700 px on all views side by side.
+  // Landscape additionally moves the temperature chart above the gas facts (third column), so everything fits on one page.
+  const mqWide = matchMedia('(min-width:700px)');
+  const mqLand = matchMedia('(min-width:1100px)');
+  const isWide = () => document.body.classList.contains('wide');
+  function layout() {
+    const wide = mqWide.matches && !$('views').hidden;
+    const land = wide && mqLand.matches;
+    document.body.classList.toggle('wide', wide);
+    document.body.classList.toggle('land', land);
+    if (land) $('view-gas').insertBefore($('roomcard'), $('factscard'));
+    else $('view-heizung').append($('roomcard'));
+    showViews();
+    keepAwake();
+  }
+  function showViews() {
+    $('view-heizung').hidden = !isWide() && tab !== 'heizung';
+    $('view-gas').hidden = !isWide() && tab !== 'gas';
+  }
+  [mqWide, mqLand].forEach((m) =>
+    m.addEventListener('change', () => {
+      layout();
+      render();
+    }),
+  );
+
+  // Keep the screen on (tablet on the wall). Default on for tablets; phones and PCs never hold the lock.
+  const isTablet = () => 'wakeLock' in navigator && Math.min(screen.width, screen.height) >= 600 && matchMedia('(pointer:coarse)').matches;
+  const wantAwake = () => isTablet() && prefs.awake !== false && !$('views').hidden && document.visibilityState === 'visible';
+  let wakeLock = null;
+  let wakeBusy = false;
+  async function keepAwake() {
+    if (wakeBusy) return;
+    wakeBusy = true;
+    try {
+      if (wantAwake() && !wakeLock) {
+        const l = await navigator.wakeLock.request('screen');
+        wakeLock = l;
+        // the browser releases the lock when the app goes to the background
+        l.addEventListener('release', () => wakeLock === l && (wakeLock = null));
+      }
+      if (!wantAwake() && wakeLock) await wakeLock.release();
+    } catch {
+      /* refused, e.g. battery saver: the 15 s timer tries again */
+    }
+    wakeBusy = false;
+  }
+
   function showTab(t) {
     tab = t;
-    $('view-heizung').hidden = t !== 'heizung';
-    $('view-gas').hidden = t !== 'gas';
+    showViews();
     document.querySelectorAll('.tab').forEach((b) => b.toggleAttribute('aria-current', false));
     document.querySelector(`.tab[data-tab="${t}"]`).setAttribute('aria-current', 'page');
     window.scrollTo(0, 0);
@@ -294,21 +344,25 @@
     d.append(el('span', { 'aria-hidden': 'true' }, '⚠'), t);
     return d;
   }
-  function banners(forGas) {
+  // general = messages about the whole box, own = messages about this view only (the tablet shows both views at once
+  // and therefore the general ones just once, on top)
+  function banners(forGas, general = true, own = true) {
     const name = displayName();
     const out = [];
-    if (mode === 'live' && box.conn === 'auth') out.push(banner('bad', 'Zugang abgelehnt.', 'Der Server kennt diese Zugangsdaten nicht. Bitte den QR-Code der Box neu scannen.'));
-    else if (mode === 'live' && box.conn === 'down') out.push(banner('bad', 'Keine Verbindung zum Server.', 'Hat das Handy Internet? Die App versucht es weiter, die Bedienung ist so lange gesperrt.'));
+    if (!general) {
+      /* shown on top */
+    } else if (mode === 'live' && box.conn === 'auth') out.push(banner('bad', 'Zugang abgelehnt.', 'Der Server kennt diese Zugangsdaten nicht. Bitte den QR-Code der Box neu scannen.'));
+    else if (mode === 'live' && box.conn === 'down') out.push(banner('bad', 'Keine Verbindung zum Server.', 'Hat dein Gerät Internet? Die App versucht es weiter, die Bedienung ist so lange gesperrt.'));
     else if (box.state && !boxOnline()) out.push(banner('bad', name + ' ist offline.', `Letzter Stand ${when(lastSeen())} Uhr (${ago(lastSeen())}). ${forGas ? 'Die Füllstände sind nicht aktuell.' : 'Die angezeigten Werte sind nicht aktuell, die Bedienung ist gesperrt.'}`));
     else if (!box.state && (mode === 'demo' || box.conn === 'up')) out.push(banner('warn', 'Noch kein Stand von der Box.', 'Ist sie eingeschaltet und im WLAN?'));
-    if (!forGas && box.state && boxOnline()) {
+    if (own && !forGas && box.state && boxOnline()) {
       const t = truma();
       if (simulated()) out.push(banner('warn', 'Testmodus.', 'Diese Box ist mit keiner echten Heizung verbunden. Werte und Bestätigungen sind nur simuliert.'));
       if (t.cp_plus !== 1) out.push(banner('warn', 'Heizung nicht erreichbar.', 'Die Box erreicht das Truma-Bedienteil (CP plus) gerade nicht, Heizbefehle sind gesperrt.'));
       else if (t.error === 1) out.push(banner('bad', 'Die Heizung meldet einen Fehler.', (num(t.err_code) ? 'Code ' + t.err_code + '. ' : '') + 'Details stehen am Truma-Bedienteil (CP plus).'));
     }
     // gas: a nearly empty bottle gets a clear call to action
-    if (forGas && box.state) {
+    if (own && forGas && box.state) {
       const miss = gasMissing();
       if (miss.length === 2) out.push(banner('bad', 'Keine Gassensoren gefunden.', 'Die Box empfängt keinen Sensor. Sind die Sensoren montiert, nah genug an der Box und die Batterien in Ordnung?'));
       else if (miss.length) out.push(banner('warn', 'Gassensor „' + miss[0] + '“ meldet sich nicht.', 'Ist er montiert, nah genug an der Box und die Batterie in Ordnung?'));
@@ -459,6 +513,7 @@
     const minG = known.length ? Math.min(...known) : null;
     const miss = gasMissing();
     $('tabgas').classList.toggle('alert', level(minG) === 'crit' || miss.length > 0);
+    $('gascard').classList.toggle('alarm', level(minG) === 'crit');
 
     const r = reach();
     const reachEl = $('reach');
@@ -506,8 +561,10 @@
     // line below the logo: camper name only; the age is in the sync line and the offline banner
     $('demobar').hidden = mode !== 'demo';
     connPill();
-    $('banners-h').replaceChildren(...banners(false));
-    $('banners-g').replaceChildren(...banners(true));
+    const wide = isWide();
+    $('banners-top').replaceChildren(...(wide ? banners(false, true, false) : []));
+    $('banners-h').replaceChildren(...banners(false, !wide));
+    $('banners-g').replaceChildren(...banners(true, !wide));
     renderHeat();
     renderGas();
     renderChart();
@@ -1172,6 +1229,8 @@
         ];
     if (canPair()) rows.push(['Gassensoren', pairedMacs().filter(Boolean).length + ' von 2 gekoppelt']);
     kvList($('s-info'), rows);
+    $('s-awake-box').hidden = !isTablet();
+    document.querySelectorAll('#s-awake button').forEach((b) => b.setAttribute('aria-pressed', String((prefs.awake !== false) === (b.dataset.v === '1'))));
     $('s-demo').hidden = mode !== 'demo';
     $('s-remove').hidden = mode === 'demo' || !cfg;
     $('s-rescan').textContent = mode === 'demo' ? 'Echte Box einrichten' : 'Andere Box einrichten (QR scannen)';
@@ -1219,6 +1278,14 @@
       store.set(K_PREFS, prefs);
       renderSettings();
       render();
+    }),
+  );
+  document.querySelectorAll('#s-awake button').forEach((b) =>
+    b.addEventListener('click', () => {
+      prefs.awake = b.dataset.v === '1';
+      store.set(K_PREFS, prefs);
+      keepAwake();
+      renderSettings();
     }),
   );
   document.querySelectorAll('#s-theme button').forEach((b) =>
@@ -1407,11 +1474,15 @@
   });
 
   // refresh "vor X Min." and staleness; reconnect when the app comes back to the front
-  setInterval(render, 15000);
+  setInterval(() => {
+    render();
+    keepAwake();
+  }, 15000);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       if (link) link.wake();
       render();
+      keepAwake();
     }
   });
 
