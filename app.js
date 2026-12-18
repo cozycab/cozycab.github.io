@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.7.2';
+  const APP_VERSION = '1.8.0';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -797,6 +797,7 @@
     $('banners-b').replaceChildren(...(wide ? [] : banners(false, true, false)));
     $('banners-g').replaceChildren(...banners(true, !wide));
     renderHeat();
+    renderPlan();
     renderGas();
     renderBat();
     renderChart();
@@ -892,6 +893,334 @@
     render();
   }
 
+  // ---------- schedule ("Zeitplan") ----------
+  // Plan and engine live in the box (firmware A-0.10.0+); the app shows and edits them. Contract: mqtt-schema.md.
+  // Entry: days = bit mask (bit 0 = Monday), from/to = minutes, room 0 = heater not used, after 0 = off, water 0 = not used
+  const PLAN_MAX = 6;
+  const PLAN_ACK = 30000;
+  const WEEK = 10080;
+  const DAY = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+  const DAYL = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
+  const PFAN = { 1: 'Eco', 10: 'High', 11: 'Boost' };
+  const PWAT = { 40: `Eco 40${NB}°C`, 60: `Hot 60${NB}°C`, 200: 'Boost' };
+  let planWant = null; // plan on its way to the box: { on, list }
+  let planSeq = 0;
+  let planTimer = 0;
+  let planMsg = '';
+  let planOkMsg = '';
+  const mod = (a, b) => ((a % b) + b) % b;
+  const hm = (m) => String(Math.floor((m % 1440) / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+  const toEntry = (a) => ({ id: a[0], days: a[1], from: a[2], to: a[3], room: a[4], fan: a[5], after: a[6], water: a[7], on: !!a[8] });
+  const toRow = (e) => [e.id, e.days, e.from, e.to, e.room, e.fan, e.room ? e.after : 0, e.water, e.on ? 1 : 0];
+  const boxPlan = () => {
+    const p = box.state && box.state.plan;
+    return p && Array.isArray(p.e) ? p : null;
+  };
+  const planList = () => (planWant ? planWant.list : boxPlan().e.map(toEntry));
+  const planOn = () => (planWant ? planWant.on : num(boxPlan().on) === 1);
+  // The box works in German time, no matter where the phone is
+  const berlin = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Berlin', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  function weekMin() {
+    const p = {};
+    berlin.formatToParts(new Date()).forEach((x) => (p[x.type] = x.value));
+    return ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(p.weekday) * 1440 + +p.hour * 60 + +p.minute;
+  }
+  const otherZone = () => {
+    const d = new Date();
+    return d.getHours() * 60 + d.getMinutes() !== weekMin() % 1440;
+  };
+  const entLen = (e) => mod(e.to - e.from, 1440) || 1440; // same time = 24 hours
+  const entStarts = (e) => DAY.map((_, d) => d).filter((d) => e.days & (1 << d)).map((d) => d * 1440 + e.from);
+  const inside = (e, m) => entStarts(e).some((s) => mod(m - s, WEEK) < entLen(e));
+
+  // What the box is doing: st 1 as planned, 2 changed by hand, 3 not started after a power loss, 4 not confirmed yet
+  function planRun() {
+    const p = boxPlan();
+    const list = p.e.map(toEntry);
+    const get = (x) => (Array.isArray(x) && x[1] ? { e: list.find((e) => e.id === x[0]), st: x[1] } : {});
+    const h = get(p.h);
+    const w = get(p.w);
+    return { h: h.e ? h : null, w: w.e ? w : null };
+  }
+  const inUse = (e) => {
+    const r = planRun();
+    return !!e.id && ((r.h && r.h.e.id === e.id) || (r.w && r.w.e.id === e.id));
+  };
+  function planNext() {
+    const now = weekMin();
+    let best = null;
+    planList().filter((e) => e.on).forEach((e) =>
+      entStarts(e).forEach((s) => {
+        const d = mod(s - now - 1, WEEK) + 1;
+        if (!best || d < best.d) best = { d, e, at: s };
+      }),
+    );
+    return best;
+  }
+  function dayWord(at, d) {
+    const t = Math.floor(weekMin() / 1440);
+    const x = Math.floor(at / 1440);
+    if (x === t && d < 1440) return 'heute';
+    return x === (t + 1) % 7 ? 'morgen' : DAYL[x];
+  }
+  const entWhat = (e) => [e.room && `${e.room}${NB}°C`, e.water && 'Warmwasser'].filter(Boolean).join(' · ');
+  function nextTxt() {
+    const n = planNext();
+    return n ? `Ab ${dayWord(n.at, n.d)} ${hm(n.at)} · ${entWhat(n.e)}` : 'Kein Eintrag eingeschaltet';
+  }
+  function runTxt({ h, w }) {
+    const by = (st) => [h, w].find((x) => x && x.st === st);
+    const one = by(2) || by(4) || by(3) || h || w;
+    if (one.st === 2) return `Von Hand geändert, gilt bis ${hm(one.e.to)}`;
+    if (one.st === 4) return `Wird gerade geschaltet · ${entWhat(one.e)}`;
+    if (one.st === 3) return `Nach Stromausfall nicht gestartet. ${nextTxt()}`;
+    return `Läuft bis ${hm(one.e.to)} · ${entWhat(one.e)}`;
+  }
+  function daysTxt(m) {
+    if (m === 127) return 'Täglich';
+    if (m === 31) return 'Montag bis Freitag';
+    if (m === 96) return 'Samstag und Sonntag';
+    const d = DAY.filter((_, i) => m & (1 << i));
+    return d.length === 1 ? DAYL[DAY.indexOf(d[0])] : d.join(', ');
+  }
+  const overTxt = (e) => (e.to < e.from ? 'Endet am nächsten Tag' : e.to === e.from ? 'Rund um die Uhr (24 Stunden)' : '');
+  const entDetail = (e) => [e.room && `${e.room}${NB}°C · ${PFAN[e.fan] || 'Eco'} · danach ${e.after ? e.after + NB + '°C' : 'aus'}`, e.water && `Warmwasser ${PWAT[e.water] || ''}`, overTxt(e)].filter(Boolean).join('<br>');
+
+  let planHtml = '';
+  function renderPlan() {
+    const p = boxPlan();
+    $('planrow').hidden = !p;
+    if (!p) return;
+    const list = planList();
+    const on = planOn();
+    const off = !boxOnline();
+    const cut = !off && !cpOk();
+    const run = planRun();
+    const busy = on && (run.h || run.w);
+    const none = !list.length;
+    $('planrow').className = 'planrow' + (off || (cut && on && !none) ? ' warn' : busy ? ' run' : '');
+    $('plan-txt').textContent = none ? 'Heizung zu festen Zeiten schalten'
+      : off ? 'Box offline, gerade nicht änderbar'
+        : !on ? 'Schaltet nichts von selbst'
+          : cut ? 'Kann nicht schalten, Heizung nicht erreichbar'
+            : busy ? runTxt(run) : nextTxt();
+    $('plan-flag').hidden = none;
+    $('plan-flag').textContent = on ? 'An' : 'Aus';
+    $('plan-flag').classList.toggle('on', on);
+    if (!$('dlg-plan').open) return;
+    const lock = off || !!planSeq;
+    $('p-sw').setAttribute('aria-checked', String(on));
+    $('p-sw').setAttribute('aria-disabled', String(lock));
+    $('p-main').hidden = $('p-day').hidden = none;
+    $('p-main').classList.toggle('on', on);
+    $('p-state').textContent = on ? 'Eingeschaltet' : 'Ausgeschaltet';
+    $('p-next').textContent = off ? 'Box offline. Der Plan läuft dort nur weiter, solange die Box Strom hat. Nach einem Stromausfall braucht sie erst wieder Internet für die Uhrzeit.'
+      : !on ? 'Die Box schaltet nichts von selbst.'
+        : cut ? 'Die Box erreicht die Heizung nicht und kann nichts schalten.'
+          : busy ? runTxt(run) : nextTxt();
+    renderDay(list, on);
+    const now = weekMin();
+    const html = none ? '<div class="pempty"><b>Noch kein Eintrag</b><span class="muted">Zum Beispiel: täglich von 17 bis 22 Uhr auf 20 °C heizen.</span></div>'
+      : [...list].sort((a, b) => a.from - b.from).map((e) => `<div class="ent${e.on ? '' : ' no'}${on && inUse(e) && inside(e, now) ? ' run' : ''}"><button class="o" data-e="${list.indexOf(e)}" type="button"><span><b>${hm(e.from)} – ${hm(e.to)}</b><span class="d">${daysTxt(e.days)}</span><span class="x">${entDetail(e)}</span></span><span class="go" aria-hidden="true">›</span></button>
+        <button class="sw" data-s="${list.indexOf(e)}" type="button" role="switch" aria-checked="${e.on}" aria-disabled="${lock}" aria-label="Eintrag ${daysTxt(e.days)} ${hm(e.from)} bis ${hm(e.to)}"><span class="switch" aria-hidden="true"></span></button></div>`).join('');
+    if (html !== planHtml) $('p-ents').innerHTML = planHtml = html; // redrawn every few seconds: keep the buttons alive
+    const full = list.length >= PLAN_MAX;
+    $('p-add').hidden = full;
+    $('p-full').hidden = !full;
+    $('p-add').disabled = lock;
+    $('p-add').classList.toggle('primary', none);
+    $('p-msg').textContent = planSeq ? 'Wird in der Box gespeichert …' : planMsg;
+    $('p-zone').hidden = !otherZone();
+    $('p-zone').querySelector('span').textContent = `Die Zeiten gelten in deutscher Zeit. Dort ist es gerade ${hm(now)} Uhr.`;
+  }
+  function renderDay(list, on) {
+    const now = weekMin();
+    const d = Math.floor(now / 1440);
+    let bars = '';
+    let water = false;
+    list.filter((e) => e.on).forEach((e) => entStarts(e).forEach((s) => {
+      for (const o of [0, -WEEK, WEEK]) {
+        const a = Math.max(0, s + o - d * 1440);
+        const b = Math.min(1440, s + o + entLen(e) - d * 1440);
+        if (b <= a) continue;
+        const pos = `left:${(a / 14.4).toFixed(2)}%;width:${((b - a) / 14.4).toFixed(2)}%`;
+        if (e.room) bars += `<i style="${pos}"></i>`;
+        if (e.water) {
+          bars += `<i class="w" style="${pos}"></i>`;
+          water = true;
+        }
+      }
+    }));
+    $('p-day').innerHTML = `<p class="row-l" style="margin:0">Heute, ${DAYL[d]}${bars ? '' : ': nichts geplant'}</p><div class="bar${on ? '' : ' off'}" aria-hidden="true">${bars}<u style="left:${((now % 1440) / 14.4).toFixed(2)}%"></u></div>
+      <div class="ax" aria-hidden="true"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>${water ? '<div class="lg" aria-hidden="true"><span><i></i>Heizung</span><span><i class="w"></i>Warmwasser</span></div>' : ''}`;
+  }
+
+  // The complete plan goes to the box together with the revision it is based on. The box confirms with cmd_seq or
+  // refuses with plan.no = [seq, reason].
+  const planLocked = () => !link || !boxOnline() || !!planSeq;
+  function planDone(msg) {
+    clearTimeout(planTimer);
+    planSeq = 0;
+    planWant = null;
+    planMsg = msg;
+  }
+  function sendPlan(on, list, { off = false, msg = '' } = {}) {
+    if (planLocked()) return;
+    const seq = Date.now();
+    const plan = { v: num(boxPlan().v) || 0, on: on && list.length ? 1 : 0, e: list.map(toRow) };
+    if (off) plan.off = 1;
+    planWant = { on: !!plan.on, list: list.map((e) => ({ ...e })) };
+    planSeq = seq;
+    planOkMsg = msg || 'In der Box gespeichert, gilt auf allen Geräten.';
+    if (!link.sendCmd({ seq, plan, src: 'app' })) planDone('Senden fehlgeschlagen, bitte erneut versuchen.');
+    else {
+      clearTimeout(planTimer);
+      planTimer = setTimeout(() => {
+        planDone('Nicht bestätigt, bitte erneut versuchen.');
+        render();
+      }, PLAN_ACK);
+    }
+    render();
+  }
+  function planAck(obj) {
+    if (!planSeq) return;
+    const no = obj.plan && obj.plan.no;
+    if (obj.cmd_seq === planSeq) planDone(planOkMsg);
+    else if (Array.isArray(no) && no[0] === planSeq) {
+      planDone(no[1] === 1 ? 'Der Plan wurde gerade auf einem anderen Gerät geändert. Bitte prüfen und noch einmal ändern.' : 'Die Box hat den Plan nicht angenommen, nichts gespeichert.');
+    }
+  }
+  // every way to switch on an entry whose time is running right now asks first
+  const startOk = (e) => ask({
+    title: 'Geht sofort los',
+    text: `Der Eintrag ${hm(e.from)} bis ${hm(e.to)} gilt jetzt gerade. ${[e.room && `Die Heizung geht sofort auf ${e.room}${NB}°C.`, e.water && 'Das Warmwasser geht sofort an.'].filter(Boolean).join(' ')}`,
+    ok: 'Ja, einschalten',
+  });
+  async function togglePlan() {
+    if (planLocked()) return;
+    const list = planList();
+    if (!planOn()) {
+      const r = list.filter((e) => e.on && inside(e, weekMin()));
+      for (const e of r) if (!(await startOk(e))) return;
+      return sendPlan(true, list);
+    }
+    const { h, w } = planRun();
+    const heat = h && truma().room_on ? h.e : null;
+    const water = w && truma().water_on ? w.e : null;
+    if (!heat && !water) return sendPlan(false, list);
+    const both = heat && water;
+    const what = both ? 'Heizung und Warmwasser' : heat ? 'Heizung' : 'Warmwasser';
+    const r = await ask({
+      title: 'Zeitplan ausschalten?',
+      text: `${both ? what + ' laufen' : heat ? 'Die Heizung läuft' : 'Das Warmwasser läuft'} gerade nach Plan (bis ${hm((heat || water).to)} Uhr). Lässt du ${both || heat ? 'sie' : 'es'} weiterlaufen, musst du später selbst ausschalten.`,
+      ok: `${what} auch ausschalten`,
+      alt: 'Nur den Zeitplan ausschalten',
+    });
+    if (r) sendPlan(false, list, { off: r === true });
+  }
+  async function toggleEnt(i) {
+    const list = planList();
+    const e = list[i];
+    if (planLocked() || !e) return;
+    const n = { ...e, on: !e.on };
+    if (n.on) {
+      const c = planCheck(n, list.filter((x) => x !== e));
+      if (c) return ask({ title: 'Geht so nicht', text: c, ok: 'OK', cancel: false });
+      if (planOn() && inside(n, weekMin()) && !(await startOk(n))) return;
+    }
+    sendPlan(planOn(), list.map((x) => (x === e ? n : x)));
+  }
+
+  // entry editor
+  let ent = null;
+  let entOld = null; // the entry as it was when the editor opened, null = new
+  const press = (sel, v) => document.querySelectorAll(sel + ' button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.v === v)));
+  function openEnt(e) {
+    if (planLocked()) return;
+    entOld = e || null;
+    ent = e ? { ...e } : { id: 0, days: 127, from: 1020, to: 1320, room: 20, fan: 1, after: preset('p1'), water: 0, on: true };
+    ent.useH = !!ent.room;
+    ent.useW = !!ent.water;
+    if (!ent.useH) Object.assign(ent, { room: 20, fan: 1, after: preset('p1') });
+    ent.water = ent.water || 40;
+    $('e-h').textContent = e ? 'Eintrag bearbeiten' : 'Neuer Eintrag';
+    $('e-del').hidden = !e;
+    $('e-from').value = hm(ent.from);
+    $('e-to').value = hm(ent.to);
+    renderEnt();
+    $('dlg-ent').showModal();
+    $('dlg-ent').scrollTop = 0;
+  }
+  function renderEnt() {
+    const over = overTxt(ent);
+    $('e-err').hidden = true;
+    $('e-over').hidden = !over;
+    $('e-over').textContent = over + '.';
+    document.querySelectorAll('#e-days button').forEach((b) => b.setAttribute('aria-pressed', String(!!(ent.days & (1 << +b.dataset.d)))));
+    press('#e-quick', ent.days);
+    $('e-heat').setAttribute('aria-checked', String(ent.useH));
+    $('e-wat').setAttribute('aria-checked', String(ent.useW));
+    $('e-heatbox').hidden = !ent.useH;
+    $('e-watbox').hidden = !ent.useW;
+    $('e-room').textContent = ent.room;
+    press('#e-fan', ent.fan);
+    // "afterwards": frost protection and economy as set in the settings, plus a value from before they were changed
+    const [p1, p2] = [preset('p1'), preset('p2')];
+    const own = ent.after && ent.after !== p1 && ent.after !== p2;
+    [[p1, 'Frostschutz'], own ? [ent.after, 'wie bisher'] : [p2, 'Sparsam']].forEach(([v, t], i) => {
+      const b = document.querySelectorAll('#e-after button')[i + 1];
+      b.dataset.v = v;
+      b.replaceChildren(`${v}${NB}°C halten`, el('small', {}, t));
+    });
+    press('#e-after', ent.after);
+    press('#e-water', ent.water);
+    const s = [ent.useH && `Heizung auf ${ent.room}${NB}°C. Danach ${ent.after ? `hält sie ${ent.after}${NB}°C` : 'geht sie aus'}`, ent.useW && `Warmwasser ${PWAT[ent.water]}`].filter(Boolean).join('. ');
+    $('e-sum').textContent = `${ent.days ? daysTxt(ent.days) : 'Kein Tag gewählt'}, ${hm(ent.from)} bis ${hm(ent.to)} Uhr${ent.to < ent.from ? ' am nächsten Tag' : ent.to === ent.from ? ' (24 Stunden)' : ''}: ${s || 'nichts'}.`;
+  }
+  // two entries must not control the same thing at the same time (the box checks the same)
+  const clash = (e, others) => others.find((o) => o.on && ((o.room && e.room) || (o.water && e.water)) &&
+    entStarts(e).some((a) => entStarts(o).some((b) => mod(b - a, WEEK) < entLen(e) || mod(a - b, WEEK) < entLen(o))));
+  function planCheck(e, others) {
+    if (!e.days) return 'Bitte mindestens einen Tag wählen.';
+    if (entLen(e) < 15) return 'Bitte mindestens 15 Minuten einstellen.';
+    if (!e.room && !e.water) return 'Bitte Heizung oder Warmwasser einschalten.';
+    const c = e.on && clash(e, others);
+    if (!c) return '';
+    const h = c.room && e.room;
+    const w = c.water && e.water;
+    return `${h && w ? 'Heizung und Warmwasser werden' : h ? 'Die Heizung wird' : 'Das Warmwasser wird'} da schon vom Eintrag „${hm(c.from)} – ${hm(c.to)}, ${daysTxt(c.days)}“ geschaltet. Bitte Zeit oder Tage ändern.`;
+  }
+  const entErr = (t) => {
+    $('e-err').hidden = !t;
+    $('e-err').textContent = t;
+    return !!t;
+  };
+  // the entry being edited in the current plan; undefined = changed or deleted on another device meanwhile
+  const entNow = () => planList().find((x) => x.id === entOld.id && String(toRow(x)) === String(toRow(entOld)));
+  const ENT_GONE = 'Dieser Eintrag wurde gerade auf einem anderen Gerät geändert. Bitte schließen und neu öffnen.';
+  const ENT_LOCK = 'Die Box ist gerade nicht erreichbar, nichts gespeichert.';
+  async function saveEnt() {
+    const e = { id: ent.id, days: ent.days, from: ent.from, to: ent.to, room: ent.useH ? ent.room : 0, fan: ent.fan, after: ent.useH ? ent.after : 0, water: ent.useW ? ent.water : 0, on: ent.on };
+    if (entErr(planLocked() ? ENT_LOCK : '')) return;
+    const old = entOld && entNow();
+    if (entErr(entOld && !old ? ENT_GONE : '')) return;
+    const list = planList();
+    if (entErr(!entOld && list.length >= PLAN_MAX ? 'Es sind schon 6 Einträge da.' : planCheck(e, list.filter((x) => !old || x.id !== old.id)))) return;
+    if (planOn() && e.on && inside(e, weekMin()) && !(old && inUse(old)) && !(await startOk(e))) return;
+    if (entErr(planLocked() ? ENT_LOCK : '')) return;
+    $('dlg-ent').close();
+    sendPlan(planOn(), old ? list.map((x) => (x.id === old.id ? e : x)) : [...list, e], {
+      msg: planOn() ? '' : 'Gespeichert. Schalte den Zeitplan oben ein, wenn er starten soll.',
+    });
+  }
+  async function deleteEnt() {
+    if (!(await ask({ title: 'Eintrag löschen?', text: `${hm(entOld.from)} bis ${hm(entOld.to)}, ${daysTxt(entOld.days)}.${planOn() && inUse(entOld) ? ' Er läuft gerade und wird sofort beendet.' : ''}`, ok: 'Löschen', danger: true }))) return;
+    const old = entNow();
+    if (entErr(planLocked() ? ENT_LOCK : old ? '' : ENT_GONE)) return;
+    $('dlg-ent').close();
+    sendPlan(planOn(), planList().filter((x) => x.id !== old.id));
+  }
+
   // ---------- link callbacks (shared by MQTT and demo) ----------
   const handler = {
     conn(c) {
@@ -915,6 +1244,7 @@
         ackTimer = setTimeout(applyTimeout, APPLY_TIMEOUT);
       }
       if (accepted && cpOk() && applied(true)) confirmed();
+      planAck(obj);
       if (pairSeq && obj.cmd_seq === pairSeq) {
         clearTimeout(pairTimer);
         pairSeq = 0;
@@ -1035,7 +1365,10 @@
         cfg: { n: '', ga: '', gb: '', act: 1, e: 1, p1: 5, p2: 18, p3: 21 },
         truma: { cp_plus: 1, error: 0, err_code: 0, status: 3, room: 14.2, room_set: 21, room_on: 1, water: 38.5, water_set: 40, water_on: 1, fan: 1, energy: 'gas', lin_fault: 0 },
         bat: null,
+        plan: { v: 1, on: 1, e: [[1, 127, 390, 510, 21, 10, 5, 40, 1], [2, 127, 1020, 1320, 21, 1, 5, 0, 1], [3, 96, 540, 1020, 19, 1, 5, 0, 0]], h: [0, 0], w: [0, 0], no: [0, 0] },
       };
+      this.planId = 3;
+      this.runPlan(true);
       // 24 h interior: cold night, heating switched on 2 h ago
       const room = [];
       for (let i = 0; i < 48; i++) {
@@ -1078,6 +1411,7 @@
       t.room = +(t.room + Math.max(-0.05, Math.min(0.15, (target - t.room) * 0.05))).toFixed(1);
       const wt = t.water_on ? Math.min(t.water_set, 60) : 15;
       t.water = +(t.water + (wt - t.water) * 0.05).toFixed(1);
+      this.runPlan();
       this.s.ts = Math.floor(Date.now() / 1000);
       this.hist.room[this.hist.room.length - 1] = t.room;
       this.hist.ts = this.s.ts;
@@ -1087,6 +1421,10 @@
       if (this.off) return false;
       if (cmd.pair) {
         setTimeout(() => this.pair(cmd), 600);
+        return true;
+      }
+      if (cmd.plan) {
+        setTimeout(() => this.plan(cmd), 700);
         return true;
       }
       if (cmd.set) {
@@ -1107,11 +1445,50 @@
         t.water_set = cmd.water;
         t.fan = cmd.room > 0 ? cmd.fan : 0;
         if (cmd.energy) t.energy = cmd.energy;
+        this.runPlan();
         this.s.cmd_seq = cmd.seq;
         this.s.ts = Math.floor(Date.now() / 1000);
         this.emit();
       }, 1800);
       return true;
+    }
+    // demo: the schedule as the box runs it (simplified: every command works at once)
+    plan(cmd) {
+      const p = this.s.plan;
+      const c = cmd && cmd.plan;
+      if (c && c.v !== p.v) {
+        p.no = [cmd.seq, 1];
+        return this.emit();
+      }
+      if (c) {
+        const t = this.s.truma;
+        if (c.off && this.heat) Object.assign(t, { room_on: 0, fan: 0 });
+        if (c.off && this.water) Object.assign(t, { water_on: 0, water_set: 0 });
+        c.e.forEach((e) => (e[0] = e[0] || ++this.planId));
+        Object.assign(p, { v: p.v + 1, on: c.on, e: c.e });
+        this.s.cmd_seq = cmd.seq;
+        if (!p.on) this.heat = this.water = null;
+      }
+      this.runPlan();
+      this.emit();
+    }
+    runPlan(first) {
+      const p = this.s.plan;
+      const t = this.s.truma;
+      const list = p.on ? p.e.map(toEntry).filter((e) => e.on && inside(e, weekMin())) : [];
+      const h = list.find((e) => e.room) || null;
+      const w = list.find((e) => e.water) || null;
+      const was = [this.heat, this.water];
+      const same = (a, b) => !!a && !!b && a.id === b.id;
+      const asWas = (a, heat) => (heat ? t.room_on && t.room_set === a.room : t.water_on && t.water_set === a.water);
+      if (h && !first && (same(h, was[0]) ? h.room !== was[0].room && asWas(was[0], 1) : 1)) Object.assign(t, { room_on: 1, room_set: h.room, fan: h.fan });
+      else if (!h && was[0] && t.room_on) Object.assign(t, was[0].after ? { room_set: was[0].after, fan: 1 } : { room_on: 0, fan: 0 });
+      if (w && !first && (same(w, was[1]) ? w.water !== was[1].water && asWas(was[1], 0) : 1)) Object.assign(t, { water_on: 1, water_set: w.water });
+      else if (!w && was[1]) Object.assign(t, { water_on: 0, water_set: 0 });
+      this.heat = h;
+      this.water = w;
+      p.h = h ? [h.id, asWas(h, 1) ? 1 : 2] : [0, 0];
+      p.w = w ? [w.id, asWas(w, 0) ? 1 : 2] : [0, 0];
     }
     setOffline(off) {
       this.off = off;
@@ -1299,7 +1676,7 @@
     startLive();
   }
   // confirm / message sheet in the app's own style (replaces confirm() and alert())
-  function ask({ title, text, ok = 'OK', cancel = true, danger = false }) {
+  function ask({ title, text, ok = 'OK', alt = '', cancel = true, danger = false }) {
     return new Promise((done) => {
       const dlg = $('dlg-ask');
       $('ask-h').textContent = title;
@@ -1307,9 +1684,15 @@
       $('ask-ok').textContent = ok;
       $('ask-ok').className = 'btn ' + (danger ? 'danger-fill' : 'primary');
       $('ask-no').hidden = !cancel;
+      $('ask-alt').hidden = !alt; // second choice, resolves to 'alt'
+      $('ask-alt').textContent = alt;
       let result = false;
       $('ask-ok').onclick = () => {
         result = true;
+        dlg.close();
+      };
+      $('ask-alt').onclick = () => {
+        result = 'alt';
         dlg.close();
       };
       $('ask-no').onclick = () => dlg.close();
@@ -1527,6 +1910,56 @@
     }
     $('s-ver').textContent = `App ${APP_VERSION}`;
   }
+  // schedule
+  $('plan-open').addEventListener('click', () => {
+    planMsg = '';
+    $('dlg-plan').showModal();
+    renderPlan();
+  });
+  $('p-sw').addEventListener('click', togglePlan);
+  $('p-add').addEventListener('click', () => openEnt(null));
+  $('p-ents').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button');
+    if (!b) return;
+    if (b.dataset.s) toggleEnt(+b.dataset.s);
+    else openEnt(planList()[+b.dataset.e]);
+  });
+  $('e-days').replaceChildren(...DAY.map((d, i) => el('button', { type: 'button', 'data-d': i, 'aria-label': DAYL[i] }, d)));
+  $('e-days').addEventListener('click', (ev) => {
+    if (ev.target.dataset.d === undefined) return;
+    ent.days ^= 1 << +ev.target.dataset.d;
+    renderEnt();
+  });
+  [['quick', 'days'], ['fan', 'fan'], ['after', 'after'], ['water', 'water']].forEach(([f, k]) =>
+    $('e-' + f).addEventListener('click', (ev) => {
+      const b = ev.target.closest('button');
+      if (!b) return;
+      ent[k] = +b.dataset.v;
+      renderEnt();
+    }),
+  );
+  ['from', 'to'].forEach((k) =>
+    $('e-' + k).addEventListener('change', (ev) => {
+      const [h, m] = ev.target.value.split(':').map(Number);
+      if (Number.isFinite(h) && Number.isFinite(m)) ent[k] = h * 60 + m;
+      else ev.target.value = hm(ent[k]);
+      renderEnt();
+    }),
+  );
+  [['heat', 'useH'], ['wat', 'useW']].forEach(([f, k]) =>
+    $('e-' + f).addEventListener('click', () => {
+      ent[k] = !ent[k];
+      renderEnt();
+    }),
+  );
+  [['minus', -1], ['plus', 1]].forEach(([f, d]) =>
+    $('e-' + f).addEventListener('click', () => {
+      ent.room = Math.min(30, Math.max(5, ent.room + d));
+      renderEnt();
+    }),
+  );
+  $('e-save').addEventListener('click', saveEnt);
+  $('e-del').addEventListener('click', deleteEnt);
   $('btn-settings').addEventListener('click', () => {
     renderSettings();
     $('dlg-settings').showModal();

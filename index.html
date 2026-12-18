@@ -342,6 +342,79 @@ dialog.sheet::backdrop{background:var(--scrim)}
 .cand .two .btn{min-height:46px;font-size:14px}
 .cand .two .btn[aria-pressed="true"]{background:var(--primary-bg);border-color:var(--primary-bg);color:var(--primary-fg)}
 .linkbtn{border:0;background:transparent;color:var(--brand);font-weight:600;min-height:44px;cursor:pointer;padding:0;text-align:left}
+/* ---- schedule: row in the heating card ---- */
+.planrow{display:flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:16px;margin:0 0 14px}
+.planopen{display:flex;align-items:center;gap:12px;flex:1;min-width:0;min-height:60px;padding:8px 12px;border:0;background:transparent;text-align:left;cursor:pointer;border-radius:16px}
+.planopen svg{width:24px;height:24px;flex:none;color:var(--dim)}
+.planopen .tx{flex:1;min-width:0}
+.planopen b{display:block;font:700 15px/1.25 var(--f-body)}
+.planopen small{display:block;font:500 13.5px/1.3 var(--f-body);color:var(--dim);margin-top:1px;font-variant-numeric:tabular-nums;text-wrap:balance}
+.planopen .go{color:var(--faint);font-size:22px;line-height:1}
+.planrow.run{border-color:var(--ember);background:var(--ember-soft)}
+.planrow.run svg{color:var(--ember-text)}
+.planrow.run small{color:var(--fg)}
+.planopen .flag{margin:0;flex:none;color:var(--dim)}
+.planopen .flag.on{color:var(--ok-text)}
+.planrow.warn small{color:var(--warn-text)}
+.sw{display:grid;place-items:center;min-height:48px;border:0;background:transparent;padding:0 0 0 6px;cursor:pointer;flex:none}
+.sw[aria-checked="true"] .switch{background:var(--ember)}
+.sw[aria-checked="true"] .switch::after{transform:translateX(22px)}
+.sw[aria-disabled="true"]{filter:grayscale(1);opacity:.45;cursor:not-allowed}
+/* ---- schedule sheet ---- */
+dialog.sheet{overflow:auto}
+.pmain{display:flex;align-items:center;gap:12px;border:1px solid var(--line);border-radius:18px;background:var(--card);padding:12px 14px}
+.pmain.on{border-color:var(--ember)}
+.pmain > div{flex:1;min-width:0}
+.pmain b{display:block;font:800 18px/1.2 var(--f-display)}
+.pmain small{display:block;font-size:14px;color:var(--dim);margin-top:3px;font-variant-numeric:tabular-nums}
+.day{display:grid;gap:6px}
+.day .bar{position:relative;height:26px;border-radius:8px;background:var(--glass);overflow:hidden}
+.day .bar i{position:absolute;top:0;bottom:0;background:var(--ember);border-radius:4px}
+.day .bar i.w{background:var(--ok);top:auto;height:7px;border-radius:0}
+.day .bar.off i{opacity:.35}
+.day .bar u{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--fg)}
+.day .ax{display:flex;justify-content:space-between;font:500 12px var(--f-mono);color:var(--faint)}
+.day .lg{display:flex;gap:14px;font-size:12.5px;color:var(--dim)}
+.day .lg span{display:inline-flex;align-items:center;gap:6px}
+.day .lg i{width:12px;height:8px;border-radius:2px;background:var(--ember)}
+.day .lg i.w{background:var(--ok)}
+.ents{display:grid;gap:8px}
+.ent{display:flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:16px;background:var(--card);padding-right:12px}
+.ent.run{border-color:var(--ember)}
+.ent .o{flex:1;min-width:0;display:flex;align-items:center;gap:10px;border:0;background:transparent;text-align:left;cursor:pointer;padding:12px 4px 12px 14px;border-radius:16px}
+.ent .o > span:first-child{flex:1;min-width:0}
+.ent b{display:block;font:800 20px/1.2 var(--f-display);font-variant-numeric:tabular-nums}
+.ent .d{display:block;font-size:14px;font-weight:600;margin-top:2px}
+.ent .x{display:block;font-size:13.5px;color:var(--dim);margin-top:2px}
+.ent .go{color:var(--faint);font-size:22px}
+.ent.no b,.ent.no .d{color:var(--faint)}
+.tips{display:grid;gap:8px;margin:0;padding:0;list-style:none;font-size:13.5px;color:var(--dim)}
+.tips li{display:flex;gap:8px}
+.tips li::before{content:"i";flex:none;width:18px;height:18px;border-radius:50%;background:var(--glass);display:grid;place-items:center;font:600 12px var(--f-mono)}
+.pmsg:empty{display:none}
+.pmsg{font-size:13.5px;color:var(--dim);min-height:20px;text-align:center}
+.pempty{text-align:center;border:1px dashed var(--line);border-radius:16px;padding:20px 16px}
+.pempty b{display:block;font:700 16px var(--f-display);margin-bottom:4px}
+/* ---- entry editor ---- */
+.sheet .box .row-l{margin:0 0 6px}
+.sheet .box .hint{margin:6px 0 0}
+.box{border:1px solid var(--line);border-radius:18px;background:var(--card);padding:14px;display:grid;gap:12px}
+.box-h{display:flex;align-items:center;justify-content:space-between;gap:10px;font:700 16px var(--f-display)}
+.box-h .sw{margin:-8px 0}
+.field input[type=time]{font:700 22px var(--f-display);min-height:54px;text-align:center;color:var(--fg)}
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:5px}
+.days button{min-height:46px;border:1px solid var(--line);border-radius:12px;background:transparent;font-weight:600;font-size:14px;cursor:pointer;padding:0}
+.days button[aria-pressed="true"]{background:var(--primary-bg);border-color:var(--primary-bg);color:var(--primary-fg)}
+.tempo{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px}
+.tempo div{text-align:center;font:800 34px/1 var(--f-display);font-variant-numeric:tabular-nums}
+.tempo div small{font-size:17px;color:var(--dim)}
+#dlg-ent .seg small,#dlg-ent .hint{color:var(--dim);font-size:12.5px}
+#e-after small{font-family:var(--f-body)}
+.foot{position:sticky;bottom:0;z-index:2;margin:0 -16px;padding:10px 16px;background:var(--app);border-top:1px solid var(--line);display:grid;gap:8px}
+#dlg-ent .sheet-in{padding-bottom:0}
+.foot{padding-bottom:calc(12px + env(safe-area-inset-bottom,0px))}
+.sum{font-size:14.5px;background:var(--ember-soft);border-radius:14px;padding:10px 12px}
+#p-add:disabled{opacity:.5}
 </style>
 </head>
 <body>
@@ -447,6 +520,12 @@ dialog.sheet::backdrop{background:var(--scrim)}
         </div>
         <div class="room">Innen aktuell <b id="roomnow">–</b></div>
         <div class="sync idle" id="sync" aria-live="polite"><span class="dot"></span><span id="synctxt">Noch kein Stand</span></div>
+        <div class="planrow" id="planrow" hidden>
+          <button class="planopen" id="plan-open" type="button" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zm0 2a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm1 2.5v4.1l3 1.8-1 1.7-4-2.4V7.5h2z" style="fill:currentColor"/></svg>
+            <span class="tx"><b>Zeitplan</b><small id="plan-txt"></small></span><span class="flag" id="plan-flag"></span><span class="go" aria-hidden="true">›</span>
+          </button>
+        </div>
         <div class="chips ctl" role="group" aria-label="Schnellwahl">
           <button class="chip" data-p="p1" aria-pressed="false">Frostschutz<small>5&nbsp;°C</small></button>
           <button class="chip" data-p="p2" aria-pressed="false">Sparsam<small>18&nbsp;°C</small></button>
@@ -653,6 +732,52 @@ dialog.sheet::backdrop{background:var(--scrim)}
   </div>
 </dialog>
 
+<!-- ===== Schedule ===== -->
+<dialog class="sheet" id="dlg-plan" aria-labelledby="plan-h">
+  <div class="sheet-in">
+    <div class="sheet-h"><h2 id="plan-h">Zeitplan</h2><button class="icon-btn" data-close aria-label="Schließen">✕</button></div>
+    <div class="pmain" id="p-main"><div><b id="p-state"></b><small id="p-next"></small></div>
+      <button class="sw" id="p-sw" type="button" role="switch" aria-label="Zeitplan aktiv"><span class="switch" aria-hidden="true"></span></button></div>
+    <div class="day" id="p-day"></div>
+    <div class="ents" id="p-ents"></div>
+    <button class="btn" id="p-add" type="button">+ Eintrag hinzufügen</button>
+    <p class="muted" id="p-full" style="text-align:center" hidden>Alle 6 Einträge sind belegt. Für einen neuen musst du einen löschen.</p>
+    <p class="pmsg" id="p-msg" aria-live="polite"></p>
+    <ul class="tips">
+      <li><span>Vor dem Tanken oder wenn der Camper abgestellt ist: Zeitplan ausschalten, sonst geht die Heizung von selbst an.</span></li>
+      <li><span>Änderst du etwas von Hand, gilt das bis zur nächsten Schaltung im Plan.</span></li>
+      <li><span>Der Plan läuft in der Box. Handy und Tablet können aus sein.</span></li>
+      <li id="p-zone" hidden><span></span></li>
+    </ul>
+  </div>
+</dialog>
+<dialog class="sheet" id="dlg-ent" aria-labelledby="e-h">
+  <div class="sheet-in">
+    <div class="sheet-h"><h2 id="e-h"></h2><button class="icon-btn" data-close aria-label="Abbrechen">✕</button></div>
+    <div class="box">
+      <div class="pair"><div class="field"><label for="e-from">Beginn</label><input type="time" id="e-from"></div><div class="field"><label for="e-to">Ende</label><input type="time" id="e-to"></div></div>
+      <p class="hint" id="e-over" style="margin:0" hidden>Endet am nächsten Tag.</p>
+      <div class="days" id="e-days" role="group" aria-label="Wochentage"></div>
+      <div class="seg three" id="e-quick" role="group" aria-label="Tage schnell wählen"><button type="button" data-v="127">Täglich</button><button type="button" data-v="31">Mo–Fr</button><button type="button" data-v="96">Sa + So</button></div>
+    </div>
+    <div class="box">
+      <div class="box-h"><span>Heizung</span><button class="sw" id="e-heat" type="button" role="switch" aria-label="Heizung schalten"><span class="switch" aria-hidden="true"></span></button></div>
+      <div class="stack" id="e-heatbox">
+        <div class="tempo"><button class="step" id="e-minus" type="button" aria-label="Temperatur senken">−</button><div><span id="e-room"></span><small> °C</small></div><button class="step" id="e-plus" type="button" aria-label="Temperatur erhöhen">+</button></div>
+        <div><p class="row-l">Gebläse</p><div class="seg three" id="e-fan" role="group" aria-label="Gebläse"><button type="button" data-v="1">Eco<small>leise</small></button><button type="button" data-v="10">High<small>schnell warm</small></button><button type="button" data-v="11">Boost<small>maximal</small></button></div></div>
+        <div><p class="row-l">Nach dem Ende</p><div class="seg three" id="e-after" role="group" aria-label="Nach dem Ende"><button type="button" data-v="0">Aus<small>schaltet ab</small></button><button type="button" data-v="5">5 °C halten<small>Frostschutz</small></button><button type="button" data-v="18">18 °C halten<small>Sparsam</small></button></div></div>
+      </div>
+    </div>
+    <div class="box">
+      <div class="box-h"><span>Warmwasser</span><button class="sw" id="e-wat" type="button" role="switch" aria-label="Warmwasser schalten"><span class="switch" aria-hidden="true"></span></button></div>
+      <div id="e-watbox"><div class="seg three" id="e-water" role="group" aria-label="Warmwasser"><button type="button" data-v="40">Eco<small>40 °C</small></button><button type="button" data-v="60">Hot<small>60 °C</small></button><button type="button" data-v="200">Boost<small>schnell</small></button></div><p class="hint">Geht nach dem Ende wieder aus.</p></div>
+    </div>
+    <p class="sum" id="e-sum"></p>
+    <button class="btn danger" id="e-del" type="button">Eintrag löschen</button>
+    <div class="foot"><p class="err-msg" id="e-err" role="alert" hidden></p><button class="btn primary" id="e-save" type="button">Speichern</button></div>
+  </div>
+</dialog>
+
 <!-- ===== Confirm / message sheet ===== -->
 <dialog class="sheet" id="dlg-ask" aria-labelledby="ask-h">
   <div class="sheet-in">
@@ -660,6 +785,7 @@ dialog.sheet::backdrop{background:var(--scrim)}
     <p class="muted" id="ask-txt"></p>
     <div class="btns">
       <button class="btn primary" id="ask-ok"></button>
+      <button class="btn" id="ask-alt" hidden></button>
       <button class="btn" id="ask-no">Abbrechen</button>
     </div>
   </div>
