@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.6.0';
+  const APP_VERSION = '1.6.1';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -635,6 +635,13 @@
     if (cfgMsg === 'ok') return 'In der Box gespeichert, gilt auf allen Geräten.';
     return cfgMsg || idle;
   }
+  // Tell the box once per start which app version is in use (firmware A-0.8.1+, shown in the customer overview).
+  // Only once, so two devices with different versions do not keep overwriting each other.
+  let verSent = false;
+  function reportVersion() {
+    if (verSent || !link || !boxOnline() || typeof box.state.app !== 'string') return;
+    verSent = box.state.app === APP_VERSION || !!link.sendCmd({ seq: Date.now(), app: APP_VERSION, src: 'app' });
+  }
   function sendSet(obj) {
     cfgPre = Object.keys(obj).some((k) => k in PRESETS);
     if (!boxOnline() || !link) {
@@ -697,6 +704,7 @@
         cfgMsg = 'ok';
         if ($('dlg-settings').open) renderSettings();
       }
+      reportVersion();
       render();
       if ($('dlg-pair').open) renderPair();
     },
@@ -973,6 +981,7 @@
     link.start();
   }
   function startLive() {
+    verSent = false;
     resetBox();
     mode = 'live';
     store.set(K_MODE, 'live');
