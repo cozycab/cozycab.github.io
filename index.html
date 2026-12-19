@@ -88,7 +88,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .card-h{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
 .label{font:500 11.5px var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:0}
 
-/* summary line linking to the other tab */
+/* summary lines linking to the other tabs */
 .peek{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;text-align:left;border:1px solid var(--line);background:var(--card);
   border-radius:16px;padding:12px 14px;min-height:48px;cursor:pointer}
 .peek span{font-size:14px;min-width:0}
@@ -475,6 +475,7 @@ dialog.sheet{overflow:auto}
     <section class="view" id="view-batt" aria-label="Batterie" hidden>
       <div id="banners-b"></div>
       <button class="peek" data-goto="heizung"><span>Heizung <b id="peekheat2">–</b></span><span class="go" aria-hidden="true">›</span></button>
+      <button class="peek" data-goto="gas"><span>Gas <b id="peekgas2">–</b></span><span class="go" aria-hidden="true">›</span></button>
       <div class="card" id="b-card">
         <div class="card-h"><p class="label">Bordbatterie</p><span class="flag" id="b-flag" style="margin:0" hidden></span></div>
         <div class="bat-main">
@@ -490,7 +491,7 @@ dialog.sheet{overflow:auto}
           <div><dt>Rest</dt><dd id="b-ah">–</dd><span class="sub" id="b-cap"></span></div>
           <div><dt>Temperatur</dt><dd id="b-t">–</dd><span class="sub" id="b-ts"></span></div>
         </dl>
-        <button class="duo" id="b-duo" type="button" aria-haspopup="dialog"></button>
+        <button class="duo" id="b-duo" type="button" aria-haspopup="dialog" hidden></button>
       </div>
       <div class="card chart">
         <div class="card-h"><p class="label">Ladestand · 24&nbsp;Std.</p><span class="now" id="b-now"></span></div>
@@ -505,8 +506,8 @@ dialog.sheet{overflow:auto}
     <!-- Heizung -->
     <section class="view" id="view-heizung" aria-label="Heizung">
       <div id="banners-h"></div>
-      <button class="peek" data-goto="gas"><span>Gas <b id="peekgas">–</b></span><span class="go" aria-hidden="true">›</span></button>
       <button class="peek" data-goto="batt" id="peek-batt" hidden><span>Batterie <b id="peekbatt">–</b></span><span class="go" aria-hidden="true">›</span></button>
+      <button class="peek" data-goto="gas"><span>Gas <b id="peekgas">–</b></span><span class="go" aria-hidden="true">›</span></button>
 
       <div class="card heat" id="heat">
         <div class="card-h">
@@ -581,6 +582,7 @@ dialog.sheet{overflow:auto}
     <!-- Gas -->
     <section class="view" id="view-gas" aria-label="Gas" hidden>
       <div id="banners-g"></div>
+      <button class="peek" data-goto="batt" id="peek-batt2" hidden><span>Batterie <b id="peekbatt2">–</b></span><span class="go" aria-hidden="true">›</span></button>
       <button class="peek" data-goto="heizung"><span>Heizung <b id="peekheat">–</b></span><span class="go" aria-hidden="true">›</span></button>
       <div class="card" id="gascard">
         <p class="label">Gasvorrat</p>

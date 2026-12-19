@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.8.1';
+  const APP_VERSION = '1.8.2';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -15,6 +15,7 @@
   const K_CFG = 'cozycab.cfg';
   const K_PREFS = 'cozycab.prefs';
   const K_MODE = 'cozycab.mode';
+  const K_BATT = 'cozycab.batt'; // id of the box that last reported a battery
 
   const $ = (id) => document.getElementById(id);
   const store = {
@@ -136,6 +137,7 @@
   let lastT = 21;
   let lastFan = 1;
   let tab = location.hash === '#gas' ? 'gas' : 'heizung';
+  let autoTab = tab !== 'gas'; // start on the battery view (if there is one), until the user picks a view or the box has reported
 
   // ---------- derived ----------
   function lastSeen() {
@@ -210,6 +212,14 @@
   // therefore shown as one: sum of Ah and A, mean voltage, coldest (or too hot) temperature.
   const batPacks = () => (box.state && box.state.bat && Array.isArray(box.state.bat.p) ? box.state.bat.p : []);
   const hasBat = () => batPacks().length > 0;
+  // Until the first state arrives, go by what this box reported last time: the app then opens on the battery view at once.
+  const boxId = () => (mode === 'demo' ? 'demo' : cfg && cfg.id);
+  const showBat = () => (box.state ? hasBat() : !!boxId() && store.get(K_BATT) === boxId());
+  function rememberBat() {
+    const known = store.get(K_BATT) === boxId();
+    if (hasBat() && !known) store.set(K_BATT, boxId());
+    else if (!hasBat() && known) store.del(K_BATT);
+  }
   const BAT_STALE_MIN = 5;
   const spread = (p) => (Array.isArray(p.c) && p.c.length ? Math.max(...p.c) - Math.min(...p.c) : 0);
   // LFP cells drift apart by themselves when nearly full or nearly empty, a small gap only means something in between.
@@ -338,11 +348,12 @@
     const land = wide && mqLand.matches;
     document.body.classList.toggle('wide', wide);
     document.body.classList.toggle('land', land);
-    const batt = hasBat();
+    const batt = showBat();
     document.body.classList.toggle('batt', batt);
     $('tabbatt').hidden = !batt;
-    $('peek-batt').hidden = !batt;
+    $('peek-batt').hidden = $('peek-batt2').hidden = !batt;
     if (!batt && tab === 'batt') showTab('heizung');
+    if (batt && autoTab) showTab('batt');
     if (land) $('view-gas').insertBefore($('roomcard'), $('factscard'));
     else if (wide && batt) $('view-batt').append($('roomcard'));
     else $('view-heizung').append($('roomcard'));
@@ -350,7 +361,7 @@
     keepAwake();
   }
   function showViews() {
-    $('view-batt').hidden = !hasBat() || (!isWide() && tab !== 'batt');
+    $('view-batt').hidden = !showBat() || (!isWide() && tab !== 'batt');
     $('view-heizung').hidden = !isWide() && tab !== 'heizung';
     $('view-gas').hidden = !isWide() && tab !== 'gas';
   }
@@ -389,6 +400,11 @@
     document.querySelectorAll('.tab').forEach((b) => b.toggleAttribute('aria-current', false));
     document.querySelector(`.tab[data-tab="${t}"]`).setAttribute('aria-current', 'page');
     window.scrollTo(0, 0);
+  }
+
+  function pickTab(t) {
+    autoTab = false;
+    showTab(t);
   }
 
   function connPill() {
@@ -477,6 +493,7 @@
       const ph = $(id);
       ph.replaceChildren();
       if (box.state && boxOnline() && !cpOk()) ph.append(el('span', { class: 'crit' }, 'nicht erreichbar'));
+      else if (!known) ph.append('noch kein Stand');
       else ph.append((u.on ? 'an · ' + u.t + ' °C' : 'aus') + (room == null ? '' : ' · innen ' + de1(room) + ' °C'));
       if (simulated() && boxOnline()) ph.append(el('span', { class: 'low' }, ' · Testmodus'));
     });
@@ -645,7 +662,8 @@
     return `ca.${NB}${Math.max(5, Math.round(h * 12) * 5)}${NB}Min.`;
   }
   function renderBat() {
-    if (!hasBat()) return;
+    $('b-duo').hidden = !hasBat();
+    if (!hasBat()) return void ($('peekbatt').textContent = 'noch kein Stand');
     const packs = batPacks();
     const d = batTotal();
     const [dc, dt] = duoState();
@@ -786,7 +804,11 @@
 
   function render() {
     if (!mode) return;
-    if (document.body.classList.contains('batt') !== hasBat()) layout();
+    if (document.body.classList.contains('batt') !== showBat()) layout();
+    if (box.state) {
+      autoTab = false;
+      rememberBat();
+    }
     $('name').textContent = displayName();
     // line below the logo: camper name only; the age is in the sync line and the offline banner
     $('demobar').hidden = mode !== 'demo';
@@ -800,6 +822,8 @@
     renderPlan();
     renderGas();
     renderBat();
+    // the same summary lines are shown in two views
+    ['peekgas', 'peekbatt'].forEach((id) => $(id + '2').replaceChildren(...$(id).cloneNode(true).childNodes));
     renderChart();
   }
 
@@ -1815,8 +1839,8 @@
   });
 
   // ---------- events ----------
-  document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
-  document.querySelectorAll('.peek').forEach((p) => p.addEventListener('click', () => showTab(p.dataset.goto)));
+  document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => pickTab(t.dataset.tab)));
+  document.querySelectorAll('.peek').forEach((p) => p.addEventListener('click', () => pickTab(p.dataset.goto)));
   $('power').addEventListener('click', () => change((s) => (s.on = !s.on)));
   $('minus').addEventListener('click', () => change((s) => ((s.t = Math.max(5, s.t - 1)), (s.on = true))));
   $('plus').addEventListener('click', () => change((s) => ((s.t = Math.min(30, s.t + 1)), (s.on = true))));
