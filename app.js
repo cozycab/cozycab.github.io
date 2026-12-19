@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.8.0';
+  const APP_VERSION = '1.8.1';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -689,7 +689,7 @@
     let r;
     if (half) r = `Nur ${d.n} von ${d.of} Batterien lesbar<small>Ist die MOLL-App noch verbunden?</small>`;
     else if (flow === 'chg') r = d.soc >= 97 || avg < 0.5 ? (d.soc >= 97 ? 'Gleich voll' : 'Lädt<small>Dauer wird noch ermittelt</small>') : `Voll in ${hours((d.cap - d.rest) / avg)}<small>bei Ladestrom wie zuletzt</small>`;
-    else if (avg > -0.5) r = d.soc >= 95 ? 'Voll geladen<small>gerade kaum Verbrauch</small>' : `Verbrauch gering<small>${tempTxt ? 'Batterie ist ' + tempTxt : 'kaum Strom entnommen'}</small>`;
+    else if (avg > -0.5) r = d.soc >= 95 ? `${Math.round(d.soc) >= 100 ? 'Voll geladen' : 'Fast voll'}<small>gerade kaum Verbrauch</small>` : `Verbrauch gering<small>${tempTxt ? 'Batterie ist ' + tempTxt : 'kaum Strom entnommen'}</small>`;
     else r = `<span class="${txtCol(d.soc)}">Reicht noch ${hours(d.rest / -avg)}</span><small>${crit ? 'Verbraucher sparen oder Batterie laden' : 'bei Verbrauch wie zuletzt'}</small>`;
     reachEl.innerHTML = r;
     const w = d.a * d.v;
