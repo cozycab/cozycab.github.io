@@ -184,7 +184,8 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .wide .app{max-width:1280px}
 .wide .tabs,.wide .peek{display:none}
 .wide .views{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start;align-content:start}
-.wide #demobar,.wide #banners-top{grid-column:1/-1}
+.wide #demobar,.wide #topmsgs{grid-column:1/-1}
+.wide #topmsgs{display:grid;gap:10px} .wide #topmsgs:not(:has(.banner,.todo:not([hidden]))){display:none}
 .wide #demobar{margin:0}
 .wide .view,.wide .view > *{min-width:0}
 .wide #banners-top:empty,.wide #banners-h:empty,.wide #banners-g:empty,.wide #banners-b:empty{display:none}
@@ -203,7 +204,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .batt .tabs{grid-template-columns:repeat(3,1fr)}
 .wide.batt .views{gap:0 14px;grid-template-rows:auto auto auto 1fr}
 .wide.batt #demobar{grid-row:1;margin-bottom:14px}
-.wide.batt #banners-top{grid-row:2;margin-bottom:14px}
+.wide.batt #topmsgs{grid-row:2;margin-bottom:14px}
 .wide.batt #view-batt{grid-area:3/1/5/2}
 .wide.batt #view-heizung{grid-area:3/2;margin-bottom:14px}
 .wide.batt #view-gas{grid-area:4/2}
@@ -415,6 +416,61 @@ dialog.sheet{overflow:auto}
 .foot{padding-bottom:calc(12px + env(safe-area-inset-bottom,0px))}
 .sum{font-size:14.5px;background:var(--ember-soft);border-radius:14px;padding:10px 12px}
 #p-add:disabled{opacity:.5}
+/* ---- setup assistant: full screen on phones, a window on tablets ---- */
+dialog.wizard{border:0;padding:0;margin:auto;width:100%;max-width:460px;height:100vh;height:100dvh;max-height:none;background:var(--app);color:var(--fg);overflow:hidden}
+dialog.wizard[open]{display:flex;flex-direction:column}
+dialog.wizard::backdrop{background:var(--scrim)}
+@media (min-width:600px) and (min-height:700px){dialog.wizard{height:min(900px,94dvh);border-radius:22px}}
+.wizard .linkbtn.mid{text-align:center} .wizard .bottles.one{grid-template-columns:minmax(0,1fr)} .wizard .wz .err-msg{margin:0} .wizard .wz-foot .err-msg{margin:0}
+.wizard .ssid{display:block;margin:6px 0 0;padding:9px 12px;border-radius:10px;background:var(--glass);font:500 15px var(--f-mono);overflow-wrap:anywhere}
+.wizard .helpl.steps{margin:0;padding:16px} .wizard .steps li{font-size:15px} .wizard .steps li > span{flex:1;min-width:0}
+.wizard .more{padding:0 16px} .wizard .more summary{min-height:50px;display:flex;align-items:center;justify-content:space-between;font-weight:600;cursor:pointer;list-style:none} .wizard .more summary::-webkit-details-marker{display:none}
+.wizard .more summary::after{content:"›";color:var(--faint);font-size:20px;transform:rotate(90deg)} .wizard .more[open] summary::after{transform:rotate(-90deg)}
+.wizard .more ul{margin:0 0 16px;padding:0;list-style:none;display:grid;gap:11px;font-size:14.5px}
+.wizard .wait{display:flex;align-items:center;justify-content:center;gap:10px;margin:0;min-height:36px;font-size:14px;color:var(--dim)} .wizard .wait .spin{flex:none}
+.wizard .bottles:has(.nfield) .bottle svg{width:46px} .wizard .nfield{width:100%;margin-top:2px;text-align:left} .wizard .nfield input{text-align:center;font-weight:600} .wizard .nfield label{text-align:center}
+.wizard .wz-top{display:grid;grid-template-columns:64px 1fr 64px;align-items:center;gap:8px;padding-top:max(10px,env(safe-area-inset-top,0px));padding-bottom:6px;flex:none}
+.wizard .wz-top .icon-btn{margin-left:-10px} .wizard .wz-top .linkbtn{text-align:right;color:var(--ember-text)}
+.wizard .wz-prog{display:flex;gap:6px;justify-content:center}
+.wizard .wz-prog i{width:36px;height:5px;border-radius:9px;background:var(--track);opacity:.55} .wizard .wz-prog i.on{background:var(--ember);opacity:1}
+.wizard .wz{flex:1;min-height:0;overflow:auto;display:grid;align-content:start;gap:16px;padding-top:12px;padding-bottom:16px}
+.wizard .wz h2{outline:none;text-wrap:balance}
+.wizard .wz-title h2{margin:12px 0 0;font:800 25px/1.2 var(--f-display);letter-spacing:-.015em}
+.wizard .wz-title p{margin:6px 0 0;color:var(--dim);font-size:15.5px;text-wrap:pretty}
+.wizard .wz-ico{display:grid;place-items:center;width:48px;height:48px;border-radius:15px;background:var(--ember-soft);color:var(--ember-text);flex:none} .wizard .wz-ico svg{width:25px;height:25px}
+.wizard .wz-foot{flex:none;padding-top:12px;padding-bottom:max(18px,env(safe-area-inset-bottom,0px));background:var(--app);border-top:1px solid var(--line)}
+.wizard .btn:disabled{opacity:.5;cursor:default}
+.wizard .wz-hello{text-align:center;display:grid;justify-items:center;gap:8px;padding:28px 0 8px}
+.wizard .wz-hello h2{margin:8px 0 0;font:800 29px/1.15 var(--f-display);letter-spacing:-.02em} .wizard .wz-hello p{margin:0;color:var(--dim);max-width:32ch}
+.wizard .plan{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:16px}
+.wizard .plan li{display:flex;gap:14px;align-items:center;font-size:14.5px;color:var(--dim)} .wizard .plan b{display:block;color:var(--fg);font-size:16px}
+.wizard .checks{list-style:none;margin:0;padding:4px 16px} .wizard .checks li{display:flex;align-items:center;gap:12px;padding:13px 0;border-top:1px solid var(--line)} .wizard .checks li:first-child{border-top:0}
+.wizard .checks li > div{flex:1;min-width:0} .wizard .checks b{display:block;font-size:15.5px} .wizard .checks small{display:block;font-size:13.5px;color:var(--dim)}
+.wizard .checks .linkbtn{color:var(--ember-text)}
+.wizard .st{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--glass);color:var(--faint)} .wizard .st svg{width:20px;height:20px}
+.wizard .ok > .st{background:var(--ok);color:var(--card)} .wizard .bad > .st{background:var(--bad);color:var(--card)}
+.wizard .spin{width:18px;height:18px;border-radius:50%;border:3px solid var(--track);border-top-color:var(--ember);animation:rot .8s linear infinite}
+@keyframes rot{to{transform:rotate(1turn)}}
+.wizard .helpl{margin:10px 0 0;padding:0;list-style:none;counter-reset:h;display:grid;gap:11px} .wizard .helpl li{counter-increment:h;display:flex;gap:11px;font-size:14.5px}
+.wizard .helpl li::before{content:counter(h);flex:none;width:23px;height:23px;border-radius:50%;background:var(--glass);font:700 13px/23px var(--f-display);text-align:center;color:var(--dim)}
+.wizard .radar{position:relative;height:210px;display:grid;place-items:center;color:var(--ember-text)} .wizard .radar svg{width:44px;height:44px;position:relative}
+.wizard .radar span{position:absolute;left:50%;top:50%;width:190px;height:190px;margin:-95px;border-radius:50%;border:2px solid var(--ember);opacity:0;animation:wave 2.7s ease-out infinite} .wizard .radar span:nth-child(2){animation-delay:.9s} .wizard .radar span:nth-child(3){animation-delay:1.8s}
+@keyframes wave{from{transform:scale(.3);opacity:.7}to{transform:scale(1);opacity:0}}
+.wizard .radar + .wz-title{text-align:center} .wizard .radar + .wz-title h2{margin-top:0}
+.wizard .picks{display:grid;gap:10px}
+.wizard .pick{display:flex;align-items:center;gap:13px;width:100%;min-height:68px;padding:12px 14px;border:1px solid var(--line);border-radius:16px;background:var(--card);text-align:left;cursor:pointer}
+.wizard .pick[aria-checked="true"]{border-color:var(--ember);box-shadow:inset 0 0 0 1px var(--ember)}
+.wizard .pick .box{width:26px;height:26px;padding:0;margin:0;gap:0;border-radius:8px;border:2px solid var(--track);display:grid;place-items:center;flex:none} .wizard .pick .box svg{width:20px;height:20px;display:block}
+.wizard .pick[aria-checked="true"] .box{background:var(--primary-bg);border-color:var(--primary-bg);color:var(--primary-fg)}
+.wizard .pick .tx{flex:1;min-width:0} .wizard .pick b{display:block;font-size:15.5px;overflow-wrap:anywhere} .wizard .pick small{display:block;font-size:13px;color:var(--dim)}
+.wizard .bars{display:inline-flex;align-items:flex-end;gap:2px} .wizard .bars i{width:4px;border-radius:1px;background:var(--track)} .wizard .bars i.on{background:var(--ok)}
+.wizard .wz .bottles{margin-top:0} .wizard .bottle.empty{opacity:.6} .wizard .bname{font-weight:600}
+.wizard .kg{font-size:13px;color:var(--dim)} .wizard .row-q{margin:0 0 10px;font-weight:600}
+.wizard .wz .hint{margin:0;font-size:13.5px}
+.wizard .big{width:84px;height:84px;border-radius:50%;background:var(--ok);color:var(--card);display:grid;place-items:center} .wizard .big svg{width:52px;height:52px} .wizard .big.part{background:var(--warn)}
+.todo{display:flex;align-items:center;gap:12px;border-color:var(--ember)} .todo > div{flex:1} .todo b{display:block} .todo small{color:var(--dim);font-size:13.5px} .todo .btn{width:auto;min-height:46px;padding:0 18px}
+@media (prefers-reduced-motion:reduce){.wizard .radar span{animation:none;opacity:.35;transform:scale(.8)} .wizard .spin{animation-duration:3s}}
+body:not(.wide) #todo{margin-bottom:10px}
 </style>
 </head>
 <body>
@@ -468,8 +524,12 @@ dialog.sheet{overflow:auto}
   <div class="views pad-x" id="views" hidden>
     <div class="demo-bar" id="demobar" hidden><span><b>Demo</b> · Testdaten, es wird nichts gesendet.</span><button id="demo-setup">Echte Box einrichten</button></div>
 
-    <!-- Tablet only: messages that concern the whole box (on phones they are shown inside each view) -->
-    <div id="banners-top"></div>
+    <div id="topmsgs">
+      <!-- Something of the setup is still missing -->
+      <div class="card todo" id="todo" hidden><div><b>Einrichtung fortsetzen</b><small id="todo-txt"></small></div><button class="btn primary" id="todo-go">Weiter</button></div>
+      <!-- Tablet only: messages that concern the whole box (on phones they are shown inside each view) -->
+      <div id="banners-top"></div>
+    </div>
 
     <!-- Batterie (only if the box reads a battery) -->
     <section class="view" id="view-batt" aria-label="Batterie" hidden>
@@ -673,14 +733,19 @@ dialog.sheet{overflow:auto}
       <button class="btn" id="s-demo-gas">Gas fast leer</button>
       <button class="btn" id="s-demo-cut">Heizung und Gassensoren trennen</button>
       <button class="btn" id="s-demo-bat"></button>
+      <button class="btn" id="s-demo-new">Einrichtung einer neuen Box</button>
     </div>
     <div class="btns">
+      <button class="btn" id="s-wiz">Gas und Batterie einrichten</button>
       <button class="btn" id="s-rescan">Andere Box einrichten (QR scannen)</button>
       <button class="btn danger" id="s-remove">Diese Box entfernen</button>
     </div>
     <p class="ver" id="s-ver"></p>
   </div>
 </dialog>
+
+<!-- ===== Setup assistant (filled by app.js) ===== -->
+<dialog class="wizard" id="wiz" aria-label="Einrichtung"></dialog>
 
 <!-- ===== Single batteries ===== -->
 <dialog class="sheet" id="dlg-batt" aria-labelledby="bat-h">

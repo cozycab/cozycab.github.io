@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.8.2';
+  const APP_VERSION = '1.9.0';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -189,6 +189,8 @@
   const PRESETS = { p1: 5, p2: 18, p3: 21 };
   const canPresets = () => hasBoxCfg() && num(box.state.cfg.p1) != null;
   const preset = (k) => num(boxCfg()[k]) || PRESETS[k];
+  // bottle size: stored in the box from firmware A-0.11.0 on, before (or never set there) each phone has its own
+  const bottleKg = () => num(boxCfg().kg) || prefs.kg;
   const activeGas = () => (hasBoxCfg() ? (num(boxCfg().act) === 1 ? 1 : 0) : null);
   const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const level = (p) => (p == null ? 'none' : p <= 20 ? 'crit' : p <= 40 ? 'low' : 'ok');
@@ -299,7 +301,7 @@
     // per bottle: hours without a value (box off) are skipped, rises are bottle swaps or noise,
     // drops below 1 % are noise until they add up. A drop faster than any heater can burn is the sensor correcting
     // itself (seen: 100 -> 88 -> 100 -> 88 % with the heater off), not consumption.
-    const maxDrop = (GAS_MAX_KG_H * 100 * h.gas_step) / 3600 / prefs.kg;
+    const maxDrop = (GAS_MAX_KG_H * 100 * h.gas_step) / 3600 / bottleKg();
     let used = 0;
     let steps = 0;
     for (const vals of [h.gas_a, h.gas_b]) {
@@ -322,8 +324,8 @@
     }
     const span = steps * h.gas_step;
     if (span < 24 * 3600) return null;
-    const kgPerDay = ((used * prefs.kg) / 100) * (86400 / span);
-    const left = (((a || 0) + (b || 0)) * prefs.kg) / 100;
+    const kgPerDay = ((used * bottleKg()) / 100) * (86400 / span);
+    const left = (((a || 0) + (b || 0)) * bottleKg()) / 100;
     if (used < 3 || kgPerDay < 0.05) return { low: true }; // too little to calculate with, resolution is 1 %
     return { days: left / kgPerDay, over: Math.max(1, Math.round(span / 86400)) };
   }
@@ -575,14 +577,14 @@
       <rect x="30" y="266" width="100" height="18" rx="3" style="fill:var(--line)"/>
     </svg>`;
     const r = Math.round(p);
-    const kg = ((prefs.kg * p) / 100).toFixed(1).replace('.', ',');
+    const kg = ((bottleKg() * p) / 100).toFixed(1).replace('.', ',');
     const flag = unpaired ? '<span class="flag">nicht gekoppelt</span>' : lv === 'crit' ? '<span class="flag crit">fast leer</span>' : lv === 'low' ? '<span class="flag low">wird knapp</span>' : lv === 'none' ? '<span class="flag">kein Signal</span>' : '';
     const txtCol = lv === 'crit' ? 'var(--bad-text)' : lv === 'low' ? 'var(--warn-text)' : lv === 'none' ? 'var(--faint)' : 'var(--fg)';
     name = esc(name);
     const aria = pct == null ? `Flasche ${name}: kein Messwert` : `Flasche ${name}: ${r} Prozent, ca. ${kg} Kilo`;
     return `<div class="bottle" role="group" aria-label="${aria}">${svg}
       <div><div class="pct" style="color:${txtCol}">${pct == null ? '–' : r}<small>&nbsp;%</small></div>
-      <div class="bname">${name}</div>${inUse ? '<span class="flag use">in Benutzung</span>' : ''}<div class="kg">${unpaired ? 'kein Sensor zugeordnet' : pct == null ? 'Füllstand unbekannt' : `ca.&nbsp;${kg}&nbsp;kg von&nbsp;${prefs.kg}`}</div>${flag}</div></div>`;
+      <div class="bname">${name}</div>${inUse ? '<span class="flag use">in Benutzung</span>' : ''}<div class="kg">${unpaired ? 'kein Sensor zugeordnet' : pct == null ? 'Füllstand unbekannt' : `ca.&nbsp;${kg}&nbsp;kg von&nbsp;${bottleKg()}`}</div>${flag}</div></div>`;
   }
 
   function renderGas() {
@@ -825,6 +827,8 @@
     // the same summary lines are shown in two views
     ['peekgas', 'peekbatt'].forEach((id) => $(id + '2').replaceChildren(...$(id).cloneNode(true).childNodes));
     renderChart();
+    renderTodo();
+    wizCheck();
   }
 
   // ---------- commands ----------
@@ -1284,11 +1288,13 @@
       reportVersion();
       render();
       if ($('dlg-pair').open) renderPair();
+      wState(obj);
     },
     scan(obj) {
       if (!obj || typeof obj !== 'object' || !Array.isArray(obj.list)) return;
       box.scan = Object.assign(obj, { at: Date.now() });
       if ($('dlg-pair').open) renderPair();
+      wTick();
     },
     hist(obj) {
       if (obj && typeof obj === 'object') box.hist = obj;
@@ -1386,7 +1392,8 @@
         dev: 'cozycab-demo', var: 'V2.A', fw: '4.0.0-demo', ts: now, cmd_seq: 0, rssi: -64, pair: 0, gas_src: 'levelcontrol',
         gas_a: { mac: 'D8:B6:73:8A:E1:86', chk: 1, level: 94, temp: 3.5, batt: 41, q: 3 },
         gas_b: { mac: '90:7B:C6:43:24:5C', chk: 1, level: 32, temp: 3.6, batt: 36, q: 3 },
-        cfg: { n: '', ga: '', gb: '', act: 1, e: 1, p1: 5, p2: 18, p3: 21 },
+        cfg: { n: '', ga: '', gb: '', act: 1, e: 1, p1: 5, p2: 18, p3: 21, kg: 0, no: 0 },
+        bat_mac: ['64:33:DB:00:00:01', '64:33:DB:00:00:02'],
         truma: { cp_plus: 1, error: 0, err_code: 0, status: 3, room: 14.2, room_set: 21, room_on: 1, water: 38.5, water_set: 40, water_on: 1, fan: 1, energy: 'gas', lin_fault: 0 },
         bat: null,
         plan: { v: 1, on: 1, e: [[1, 127, 390, 510, 21, 10, 5, 40, 1], [2, 127, 1020, 1320, 21, 1, 5, 0, 1], [3, 96, 540, 1020, 19, 1, 5, 0, 0]], h: [0, 0], w: [0, 0], no: [0, 0] },
@@ -1532,20 +1539,37 @@
       this.hist.gas_b = this.hist.gas_b.map((v, i) => +((low ? 54 : 74) - (42 * i) / 71).toFixed(1));
       this.emit();
     }
-    // demo pairing: four LevelControls nearby, the first two belong to this camper
+    // demo: a new box as it arrives: not in the WiFi yet (shows up after a while), nothing paired
+    fresh() {
+      clearInterval(this.scanIv);
+      clearTimeout(this.upIv);
+      const none = { mac: null, chk: null, level: null, temp: null, batt: null, q: null };
+      Object.assign(this.s, { gas_a: none, gas_b: Object.assign({}, none), bat: undefined, bat_mac: [null, null], pair: 0 });
+      Object.assign(this.s.cfg, { ga: '', gb: '', act: 0, kg: 0, no: 0 });
+      Object.assign(this.hist, { gas_a: [], gas_b: [], bat: undefined });
+      this.cut = null;
+      this.setOffline(true);
+      this.upIv = setTimeout(() => this.setOffline(false), 16000);
+    }
+    // demo pairing: two batteries and four LevelControls nearby, the first two belong to this camper
     pair(cmd) {
       const p = cmd.pair;
-      const near = [
+      if (p.scan) this.what = p.what;
+      const bat = this.what === 'bat' || 'ba' in p;
+      const near = bat ? [
+        { mac: '64:33:DB:00:00:01', name: 'A1002021010001', rssi: -61 },
+        { mac: '64:33:DB:00:00:02', name: 'A1002021010002', rssi: -68 },
+      ] : [
         { mac: 'D8:B6:73:8A:E1:86', name: 'TLC 1 vo', rssi: -58, lvl: 94 },
         { mac: '90:7B:C6:43:24:5C', name: 'TLC2 Hin', rssi: -63, lvl: 32 },
         { mac: 'C4:5A:11:7E:02:9B', name: 'Alugas 11kg', rssi: -84, lvl: 61 },
         { mac: 'F0:1D:22:93:AA:10', name: '', rssi: -93, lvl: 15 },
       ];
-      const slotOf = (m) => (m === this.s.gas_a.mac ? 'a' : m === this.s.gas_b.mac ? 'b' : null);
+      const slotOf = (m) => bat ? [null, 'a', 'b'][this.s.bat_mac.indexOf(m) + 1] : (m === this.s.gas_a.mac ? 'a' : m === this.s.gas_b.mac ? 'b' : null);
       const report = (done) => {
         const n = done ? near.length : Math.min(near.length, 1 + Math.floor((Date.now() - this.scanAt) / 2500));
         const list = near.slice(0, n).map((c) => ({ mac: c.mac, name: c.name, rssi: c.rssi, max: c.rssi + 4, seen: 3, age: 1, slot: slotOf(c.mac) }));
-        this.h.scan({ src: 'levelcontrol', left: done ? 0 : this.s.pair, done: done ? 1 : 0, list });
+        this.h.scan({ src: bat ? 'moll' : 'levelcontrol', left: done ? 0 : this.s.pair, done: done ? 1 : 0, list });
       };
       const end = () => {
         clearInterval(this.scanIv);
@@ -1564,6 +1588,17 @@
         }, 2000);
       } else if (p.stop) {
         if (this.s.pair) end();
+      } else if ('ba' in p) {
+        const macs = [p.ba, p.bb].map((m) => m || null);
+        this.s.bat_mac = macs;
+        const n = macs.filter(Boolean).length;
+        this.s.bat = n ? { src: 'moll', avg: null, p: Array(n).fill(null) } : undefined;
+        if (n) setTimeout(() => {
+          if (this.s.bat_mac !== macs) return;
+          this.setBat(0);
+          this.s.bat.p.length = n;
+          this.emit();
+        }, 3000);
       } else {
         ['a', 'b'].forEach((k) => {
           if (!(k in p)) return;
@@ -1601,6 +1636,7 @@
     stop() {
       clearInterval(this.iv);
       clearInterval(this.scanIv);
+      clearTimeout(this.upIv);
     }
   }
 
@@ -1697,6 +1733,7 @@
   function applyCfg(c) {
     cfg = c;
     store.set(K_CFG, cfg);
+    wizWait = true;
     startLive();
   }
   // confirm / message sheet in the app's own style (replaces confirm() and alert())
@@ -1898,7 +1935,7 @@
       : ok
         ? 'Einstellbar, sobald die Box ihr nächstes Update hat.'
         : 'Ändern geht, sobald die Box verbunden ist.';
-    document.querySelectorAll('#s-kg button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.v === prefs.kg)));
+    document.querySelectorAll('#s-kg button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.v === bottleKg())));
     document.querySelectorAll('#s-theme button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === prefs.theme)));
     $('s-elec-box').hidden = !canEnergy();
     document.querySelectorAll('#s-elec button').forEach((b) => {
@@ -2019,6 +2056,7 @@
     b.addEventListener('click', () => {
       prefs.kg = +b.dataset.v;
       store.set(K_PREFS, prefs);
+      if (hasBoxCfg() && box.state.cfg.kg !== undefined) sendSet({ kg: prefs.kg });
       renderSettings();
       render();
     }),
@@ -2057,6 +2095,16 @@
       link.emit();
     }
     renderSettings();
+  });
+  $('s-demo-new').addEventListener('click', () => {
+    if (!(link instanceof DemoLink)) return;
+    $('dlg-settings').close();
+    link.fresh();
+    wizOpen('welcome', true);
+  });
+  $('s-wiz').addEventListener('click', () => {
+    $('dlg-settings').close();
+    wizOpen('conn');
   });
   $('s-rescan').addEventListener('click', () => {
     $('dlg-settings').close();
@@ -2116,7 +2164,7 @@
     const nm = gasNames();
     const cur = pairedMacs();
     const s = box.state || {};
-    const list = (box.scan && box.scan.list) || [];
+    const list = (box.scan && box.scan.src !== 'moll' && box.scan.list) || []; // another phone may be looking for batteries
     const byMac = Object.fromEntries(list.map((c) => [c.mac, c]));
     const busy = !!pairSeq;
     // current assignment
@@ -2219,9 +2267,465 @@
     renderPair();
   });
   $('pair-sug').addEventListener('click', () => {
-    const sug = pairSuggestion((box.scan && box.scan.list) || []);
+    const sug = pairSuggestion((box.scan && box.scan.src !== 'moll' && box.scan.list) || []);
     if (sug) sendPair({ a: sug[0], b: sug[1] }, 'Wird in der Box gespeichert …', 'Gespeichert. Die Box liest beide Sensoren gleich aus.');
   });
+
+  // ---------- setup assistant ----------
+  // Guides a new owner through WiFi, gas sensors and batteries. Opens by itself after scanning the QR code of a box that
+  // still needs something, later from the reminder on top of the views or the settings. All answers are stored in the box
+  // (contract section 12), so a second phone has nothing to set up.
+  const K_WIZ = 'cozycab.wiz'; // { id, at }: the assistant was open in front of the WiFi guide, continue there after a restart
+  const NO_GAS = 1;
+  const NO_BAT = 2;
+  const canBat = () => Array.isArray(box.state && box.state.bat_mac); // firmware A-0.11.0+
+  const batMacs = () => (canBat() ? box.state.bat_mac : [null, null]);
+  const boxNo = () => num(boxCfg().no) || 0;
+  const gasTodo = () => canBat() && canPair() && gasUnpaired().every(Boolean) && !(boxNo() & NO_GAS);
+  const batTodo = () => canBat() && !batMacs().some(Boolean) && !(boxNo() & NO_BAT);
+  // nothing paired and nothing answered yet: the box has most likely never seen the WiFi of this camper
+  const neverSetUp = () => !box.state || (gasTodo() && batTodo());
+  function setupTodo() {
+    if (mode === 'live' && box.conn !== 'up') return [];
+    const out = [];
+    if (!boxOnline() && neverSetUp()) out.push('WLAN');
+    if (gasTodo()) out.push('Gas');
+    if (batTodo()) out.push('Batterie');
+    return out;
+  }
+  const andList = (l) => l.join(', ').replace(/, ([^,]*)$/, ' und $1');
+  function renderTodo() {
+    const t = setupTodo();
+    $('todo').hidden = !t.length || wizWait;
+    $('todo-txt').textContent = 'Es fehlt noch: ' + andList(t);
+  }
+
+  let wiz = null; // state of the open assistant
+  let wizWait = false; // a box was just added: open the assistant as soon as we know what it needs
+  let wizUpAt = 0; // connected to the server since
+  let wizShown = '';
+  let wizHtml = '';
+  let wizTimer = null;
+  const WIZ_IC = {
+    ok: '<path d="M9.5 17.6 4.4 12.5l1.5-1.5 3.6 3.6 8.6-8.6 1.5 1.5z"/>',
+    bad: '<path d="M11 6h2v8h-2zM11 16h2v2h-2z"/>',
+    skip: '<path d="M6 11h12v2H6z"/>',
+    back: '<path d="m14.5 5 1.5 1.5L10.5 12l5.5 5.5-1.5 1.5-7-7z"/>',
+    gas: '<path d="M9 2h6v2.2c2.4.8 4 3 4 5.6V19a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V9.800c0-2.600 1.600-4.800 4-5.600V2zm-1 9v8a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-8H8z"/>',
+    bat: '<path d="M9 2h6v2h1.500A1.500 1.500 0 0 1 18 5.500v15a1.500 1.500 0 0 1-1.500 1.500h-9A1.500 1.500 0 0 1 6 20.500v-15A1.500 1.500 0 0 1 7.500 4H9V2zm3.800 5.500-4.100 6.100h2.700l-.7 4.900 4.500-6.600h-2.800l.4-4.400z"/>',
+    link: '<path d="M12 18.500a1.800 1.800 0 1 0 0 3.600 1.800 1.800 0 0 0 0-3.600zM5.600 14.300l1.700 1.700a6.700 6.700 0 0 1 9.400 0l1.700-1.700a9.100 9.100 0 0 0-12.800 0zM2 10.700l1.700 1.700a11.800 11.800 0 0 1 16.600 0l1.700-1.700a14.200 14.200 0 0 0-20 0z" transform="translate(0 -3)"/>',
+  };
+  const wSvg = (k) => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${WIZ_IC[k]}</svg>`;
+  const wStep = { conn: 1, gas: 2, bat: 3 };
+  const wHead = (v, skip) => `<header class="wz-top pad-x">
+      <button class="icon-btn" data-a="back" aria-label="Zurück">${wSvg('back')}</button>
+      <div class="wz-prog" role="img" aria-label="Schritt ${wStep[v]} von 3">${[1, 2, 3].map((i) => `<i class="${i <= wStep[v] ? 'on' : ''}"></i>`).join('')}</div>
+      ${skip ? '<button class="linkbtn" data-a="skip">Später</button>' : '<span></span>'}
+    </header>`;
+  const wTitle = (icon, h, p) => `<div class="wz-title">${icon ? `<span class="wz-ico">${wSvg(icon)}</span>` : ''}<h2 tabindex="-1">${h}</h2><p>${p}</p></div>`;
+  const wBtn = (a, t, prim, dis) => `<button class="btn${prim ? ' primary' : ''}" data-a="${a}"${dis ? ' disabled' : ''}>${t}</button>`;
+  const wFoot = (...b) => `<footer class="wz-foot pad-x btns">${wiz.err ? `<p class="err-msg" role="alert">${wiz.err}</p>` : ''}${b.join('')}</footer>`;
+  const wPage = (h, body, f) => `${h}<main class="wz pad-x">${body}</main>${f}`;
+  const wCheck = (st, t, d, go) => `<li class="${st}"><span class="st">${st === 'run' ? '<i class="spin"></i>' : wSvg(st)}</span><div><b>${t}</b><small>${d}</small></div>${go ? `<button class="linkbtn" data-a="goto" data-id="${go}">Einrichten</button>` : ''}</li>`;
+  const wHelp = (li, h = 'Das hilft meistens') => `<div class="card"><p class="label">${h}</p><ol class="helpl">${li.map((x) => `<li><span>${x}</span></li>`).join('')}</ol></div>`;
+  const wRadar = (k) => `<div class="radar" role="status"><span></span><span></span><span></span>${wSvg(k)}</div>`;
+  const wSide = (i) => (i ? 'Rechts' : 'Links');
+  const wName = (i) => esc(wiz.names[i].trim() || wSide(i));
+  const wSeg = (a, label, items, on) => `<div class="seg two" role="group" aria-label="${label}">${items.map(([v, t]) => `<button data-a="${a}" data-id="${v}" aria-pressed="${v === on}">${t}</button>`).join('')}</div>`;
+  const wShape = (p, neck, rx) => {
+    const h = (64 * Math.max(0, Math.min(100, p || 0))) / 100;
+    return `<svg viewBox="0 0 60 90" aria-hidden="true">${neck}<rect x="10" y="12" width="40" height="74" rx="${rx}" fill="none" style="stroke:var(--faint)" stroke-width="3"/><rect x="15" y="${(82 - h).toFixed(1)}" width="30" height="${h.toFixed(1)}" rx="4" style="fill:${fillCol(p)}"/></svg>`;
+  };
+  const wPack = (p) => wShape(p, '<rect x="22" y="4" width="16" height="8" rx="2" style="fill:var(--faint)"/>', 7);
+  const wBottle = (p) => wShape(p, '<path d="M21 11V4h18v7" fill="none" style="stroke:var(--faint)" stroke-width="3"/>', 14);
+  const wList = () => (box.scan && wiz.since && box.scan.at >= wiz.since && box.scan.src === (wiz.view === 'bat' ? 'moll' : 'levelcontrol') ? box.scan.list : []);
+  // what is offered for choice: weak signals only if there is nothing better
+  const wOffer = () => {
+    const l = wList();
+    const good = l.filter((c) => c.rssi >= WEAK_RSSI || c.slot);
+    return good.length ? good : l;
+  };
+  const wPicks = (list, unnamed) => `<div class="picks">${list.map((c) => {
+    const on = wiz.pick.includes(c.mac);
+    const n = sigBars(c.rssi);
+    return `<button class="pick" role="checkbox" aria-checked="${on}" data-a="pick" data-id="${esc(c.mac)}"><span class="box">${on ? wSvg('ok') : ''}</span><span class="tx"><b>${esc(c.name || unnamed)}</b><small>Signal ${sigText(c.rssi)}${c.name ? '' : ' · ' + esc(c.mac.slice(-5))}</small></span><span class="bars" aria-hidden="true">${[5, 8, 11, 14].map((h, k) => `<i class="${k < n ? 'on' : ''}" style="height:${h}px"></i>`).join('')}</span></button>`;
+  }).join('')}</div>`;
+  const wPickBtn = (one) => {
+    const n = wiz.pick.length;
+    return wBtn('take', wiz.busy ? 'Wird gespeichert …' : n === 2 ? 'Beide übernehmen' : n === 1 ? one + ' übernehmen' : 'Bitte auswählen', 1, !n || wiz.busy);
+  };
+  const apName = () => 'COZYCAB-' + (mode === 'demo' ? 'cc-0000' : (cfg && cfg.id) || '…');
+
+  // The app cannot reach a box without WiFi. It explains the way over the hotspot of the box and waits for it.
+  function wifiPage() {
+    const long = box.conn === 'up' && Date.now() - wiz.wifiAt > 180000;
+    const wait = mode === 'live' && box.conn !== 'up' ? 'Dein Handy hat gerade kein Internet' : 'Warten auf die Box, dann geht es weiter';
+    return wPage(wHead('conn'), wTitle('link', 'Bring deine Box ins WLAN', 'Das machst du einmal in den WLAN-Einstellungen deines Handys.') +
+      (long ? '<div class="banner warn" role="status"><span aria-hidden="true">⚠</span><span><b>Die Box hat sich noch nicht gemeldet.</b> Siehst du ihr WLAN wieder in der Liste? Dann war meist das Passwort falsch. Mach die Schritte 2 bis 4 noch einmal.</span></div>' : '') +
+      `<ol class="helpl card steps">
+        <li><span>Steck die Box ein und warte etwa <b>eine Minute</b>.</span></li>
+        <li><span>Öffne am Handy <b>Einstellungen → WLAN</b> und wähle<span class="ssid">${esc(apName())}</span></span></li>
+        <li><span>Eine Seite öffnet sich. Wähle dein <b>Camper-WLAN</b>, gib das Passwort ein und tippe auf <b>Save</b>.</span></li>
+        <li><span>Geh mit dem Handy wieder in dein normales WLAN oder ins Mobilfunknetz und <b>komm hierher zurück</b>.</span></li>
+      </ol>
+      <details class="card more"${wiz.help || long ? ' open' : ''}><summary>Es klappt nicht?</summary><ul>
+        <li><b>Keine Seite geht auf:</b> Öffne den Browser und gib <b>192.168.4.1</b> ein.</li>
+        <li><b>Handy meldet „Kein Internet“:</b> Das ist richtig so. Bleib mit dem WLAN der Box verbunden.</li>
+        <li><b>Dein Camper-WLAN fehlt in der Liste:</b> Die Box braucht 2,4 GHz. Schalte das im Router ein.</li>
+      </ul></details>`, `<footer class="wz-foot pad-x btns"><p class="wait" role="status"><i class="spin"></i>${wait}</p>${wBtn('later', 'Später einrichten')}</footer>`);
+  }
+
+  const WV = {
+    welcome: () => wPage('', `<div class="wz-hello">
+        <svg viewBox="0 0 512 512" width="72" height="72" aria-hidden="true"><use href="#appicon"/></svg>
+        <h2 tabindex="-1">Hallo, ${esc(displayName())}!</h2>
+        <p>Dein Handy kennt jetzt deine Box. Noch drei kurze Schritte, dann ist alles startklar.</p>
+      </div>
+      <ul class="plan">
+        <li><span class="wz-ico">${wSvg('link')}</span><span><b>Verbindung</b>WLAN, Box und Heizung prüfen</span></li>
+        <li><span class="wz-ico">${wSvg('gas')}</span><span><b>Gas</b>Sensoren an den Flaschen finden</span></li>
+        <li><span class="wz-ico">${wSvg('bat')}</span><span><b>Batterie</b>nur mit MOLL-Lithium-Batterie</span></li>
+      </ul>`, wFoot(wBtn('start', 'Los geht’s', 1), wBtn('later', 'Später einrichten'))),
+
+    conn: () => {
+      const run = wiz.sub === 'run';
+      const on = boxOnline();
+      if (!run && !on && wiz.wifi) return wifiPage();
+      const heat = cpOk();
+      const r = num(box.state && box.state.rssi);
+      const sigWord = r == null ? '' : r >= -67 ? 'WLAN-Signal gut' : r >= -78 ? 'WLAN-Signal mittel' : 'WLAN-Signal schwach';
+      const noNet = mode === 'live' && box.conn !== 'up';
+      const room = num(truma().room);
+      const list = `<ul class="checks card">
+        ${run ? wCheck('run', 'Box', 'wird geprüft …') : on ? wCheck('ok', 'Box ist online', sigWord || 'verbunden') : wCheck('bad', 'Box nicht erreichbar', noNet ? 'Dein Handy hat gerade keine Verbindung zum Server.' : lastSeen() ? `Zuletzt gesehen ${when(lastSeen())} Uhr.` : 'Sie hat sich noch nie gemeldet.')}
+        ${run ? wCheck('run', 'Heizung', 'wird geprüft …') : !on ? wCheck('skip', 'Heizung', 'Prüfen wir, sobald die Box online ist.') : heat ? wCheck('ok', 'Heizung ist verbunden', room == null ? 'antwortet' : `Innen aktuell ${de1(room)}${NB}°C`) : wCheck('bad', 'Heizung nicht gefunden', 'Die Box erreicht das Truma-Bedienteil nicht.')}
+      </ul>`;
+      const h = run ? '' : !on ? wHelp(['Steckt das USB-Kabel der Box, und ist Strom da?', 'Ist der Router im Camper an, und hat er Internet?', 'Neuer Router oder neues Passwort? Dann muss die Box neu ins WLAN.']) + wBtn('wifi', 'Box neu ins WLAN bringen')
+        : heat ? '' : wHelp(['Sitzt das RJ12-Kabel fest in der Box und im Y-Adapter?', 'Ist das Truma-Bedienteil eingeschaltet?', 'Am Bedienteil <b>RESET</b>, dann <b>PR SET</b> bestätigen. Die Heizung startet neu, ihre Einstellungen werden zurückgesetzt.']);
+      return wPage(wHead('conn'), wTitle('link', run ? 'Einen Moment …' : on && heat ? 'Alles verbunden' : 'Da fehlt noch etwas', run ? 'Wir prüfen, ob Box und Heizung antworten.' : !on ? 'Ohne Verbindung können wir nicht weitermachen.' : heat ? 'Box und Heizung antworten.' : 'Gas und Batterie kannst du trotzdem schon einrichten.') + list + h,
+        run ? '' : !on ? wFoot(wBtn('recheck', 'Erneut prüfen', 1), wBtn('later', 'Später einrichten')) : heat ? wFoot(wBtn('next', 'Weiter', 1)) : wFoot(wBtn('recheck', 'Erneut prüfen', 1), wBtn('next', 'Trotzdem weiter')));
+    },
+
+    gas: () => {
+      const paired = pairedMacs().some(Boolean);
+      if (!canPair()) return wPage(wHead('gas'), wTitle('gas', 'Gas', 'Diese Box braucht erst ein Update, bevor du hier Gassensoren einrichten kannst. Sie holt es sich von selbst, sobald sie online ist.'), wFoot(wBtn('next', 'Weiter', 1)));
+      if (wiz.sub === 'ask') return wPage(wHead('gas', 1), wTitle('gas', 'Gasflaschen einrichten', 'Die Box sucht jetzt die Truma-LevelControl-Sensoren unter deinen Flaschen.') +
+        wHelp(['Die Sensoren sitzen unter den Flaschen.', 'Die Truma-App ist geschlossen.'], 'Vorher kurz prüfen'), wFoot(wBtn('search', 'Sensoren suchen', 1, wiz.busy), paired ? wBtn('keep', 'Alles lassen, wie es ist') : wBtn('none', 'Ich habe keine Gassensoren', 0, wiz.busy)));
+      if (wiz.sub === 'run') return wPage(wHead('gas', 1), wRadar('gas') + wTitle('', 'Suche läuft …', 'Das dauert meist unter einer Minute. Lass die App so lange offen.'), wFoot(wBtn('stop', 'Abbrechen')));
+      const L = wOffer();
+      if (wiz.sub === 'found' && !L.length) return wPage(wHead('gas', 1), wTitle('gas', 'Keine Sensoren gefunden', 'Das lässt sich fast immer schnell lösen.') +
+        wHelp(['Ist die Truma-App auf allen Handys geschlossen?', 'Sind die Batterien in den Sensoren noch gut?', 'Liegt die Box weit weg vom Gaskasten oder hinter Metall? Dann leg sie näher heran.']), wFoot(wBtn('search', 'Erneut suchen', 1), wBtn('skip', 'Später einrichten')));
+      if (wiz.sub === 'found') {
+        const many = L.length > 2;
+        return wPage(wHead('gas', 1), wTitle('gas', many ? 'Welche Sensoren sind deine?' : L.length === 1 ? 'Ein Sensor gefunden' : 'Zwei Sensoren gefunden', many ? 'In der Nähe stehen wohl noch andere Camper. Wähle deine Sensoren aus, höchstens zwei.' : L.length === 1 ? 'Ist das deiner? Dann übernimm ihn.' : 'Sind das deine? Dann übernimm sie.') +
+          wPicks(L, 'Sensor ohne Namen') + (many ? '<p class="hint">Unsicher? Deine Sensoren tragen den Namen aus der Truma-App und haben meist das stärkste Signal.</p>' : L.length === 1 ? '<p class="hint">Du hast zwei Flaschen mit Sensor? Dann such noch einmal.</p>' : ''),
+          wFoot(wPickBtn('Sensor'), wBtn('search', 'Erneut suchen', 0, wiz.busy)));
+      }
+      // paired: names, side, bottle in use and size. The levels arrive one after the other.
+      const macs = pairedMacs();
+      const s = box.state || {};
+      const idx = [0, 1].filter((i) => macs[i]);
+      const two = idx.length === 2;
+      const slot = (i) => {
+        const g = (i ? s.gas_b : s.gas_a) || {};
+        const p = macs[i] ? wiz.levels[macs[i]] : null;
+        const wrong = macs[i] && g.chk === 0;
+        const n = wiz.devs[macs[i]];
+        const txt = !macs[i] ? 'kein Sensor' : wrong ? 'passt nicht, ist das ein LevelControl?' : p == null ? (wiz.slow ? 'antwortet noch nicht' : 'wird gelesen …') : n ? `Sensor: ${esc(n)}` : 'Füllstand';
+        return `<div class="bottle${macs[i] ? '' : ' empty'}">${wBottle(p)}<div><div class="pct">${p == null ? (macs[i] ? '…' : '–') : Math.round(p)}<small>${NB}%</small></div>${macs[i] ? '' : `<div class="bname">${wSide(i)}</div>`}<div class="kg">${txt}</div></div>${macs[i] ? `<div class="field nfield"><label for="wz-n${i}">Name ${i ? 'rechts' : 'links'}</label><input id="wz-n${i}" data-n="${i}" maxlength="14" placeholder="${wSide(i)}" value="${esc(wiz.names[i])}" autocomplete="off" enterkeyhint="done"></div>` : ''}</div>`;
+      };
+      return wPage(wHead('gas'), wTitle('', two ? 'Deine Flaschen' : 'Deine Flasche', two ? 'Stimmt die Seite? Gib ihnen gern Namen.' : 'Stimmt die Seite? Gib ihr gern einen Namen.') +
+        `<div class="bottles">${slot(0)}${slot(1)}</div>
+        <button class="btn" data-a="swap"${wiz.busy ? ' disabled' : ''}>${two ? 'Links und rechts tauschen' : 'Auf die andere Seite'}</button>` +
+        (two ? `<div class="card"><p class="row-q">Welche ist gerade in Benutzung?</p>${wSeg('act', 'Flasche in Benutzung', idx.map((i) => [i, wName(i)]), wiz.act)}</div>` : '') +
+        `<div class="card"><p class="row-q">Wie groß ${two ? 'sind deine Flaschen' : 'ist deine Flasche'}?</p>${wSeg('kg', 'Flaschengröße', [5, 11].map((k) => [k, k + NB + 'kg']), wiz.kg)}</div>
+        <button class="linkbtn mid" data-a="again">Andere Sensoren suchen</button>`,
+        wFoot(wBtn('savegas', wiz.busy ? 'Wird gespeichert …' : 'Passt, weiter', 1, wiz.busy)));
+    },
+
+    bat: () => {
+      const macs = batMacs().filter(Boolean);
+      if (!canBat()) return wPage(wHead('bat'), wTitle('bat', 'Batterie', hasBat() ? 'Deine Batterie ist schon eingerichtet.' : 'Diese Box braucht erst ein Update, bevor du hier eine Batterie einrichten kannst. Sie holt es sich von selbst, sobald sie online ist.'), wFoot(wBtn('next', 'Weiter', 1)));
+      if (wiz.sub === 'ask') return wPage(wHead('bat', 1), wTitle('bat', macs.length ? 'Batterie neu suchen?' : 'Hast du eine MOLL-Lithium-Batterie?', 'Die App zeigt dir dann Ladestand, Verbrauch und wie lange der Strom noch reicht.') +
+        '<div class="card"><p class="muted" style="margin:0">Andere Marken kann die Box im Moment noch nicht auslesen. Heizung und Gas funktionieren trotzdem.</p></div>',
+        wFoot(wBtn('search', macs.length ? 'MOLL-Batterie suchen' : 'Ja, MOLL-Batterie suchen', 1, wiz.busy), ...(macs.length ? [wBtn('keep', 'Alles lassen, wie es ist'), wBtn('none', 'Batterie entfernen', 0, wiz.busy)] : [wBtn('none', 'Nein, keine oder andere', 0, wiz.busy)])));
+      if (wiz.sub === 'run') return wPage(wHead('bat', 1), wRadar('bat') + wTitle('', 'Suche läuft …', 'Bitte schließ die MOLL-App auf allen Handys. Die Batterie spricht immer nur mit einem Gerät.'), wFoot(wBtn('stop', 'Abbrechen')));
+      const close = ['MOLL-App auf <b>allen</b> Handys ganz schließen oder dort kurz Bluetooth ausschalten.', 'Ist die Batterie eingeschaltet?', 'Liegt die Box weit weg oder hinter Metall? Dann leg sie näher heran.'];
+      const L = wOffer();
+      if (wiz.sub === 'found' && !L.length) return wPage(wHead('bat', 1), wTitle('bat', 'Keine Batterie gefunden', 'Meist ist noch die MOLL-App verbunden.') + wHelp(close), wFoot(wBtn('search', 'Erneut suchen', 1), wBtn('skip', 'Später einrichten')));
+      if (wiz.sub === 'found') return wPage(wHead('bat', 1), wTitle('bat', L.length > 2 ? 'Welche Batterien sind deine?' : L.length === 1 ? 'Eine Batterie gefunden' : 'Zwei Batterien gefunden', L.length > 2 ? 'Wähle deine Batterien aus, höchstens zwei.' : L.length === 1 ? 'Ist das deine? Dann übernimm sie.' : 'Sind das deine? Dann übernimm sie.') + wPicks(L, 'Batterie ohne Namen') +
+        '<p class="hint">Die Namen kennst du aus der MOLL-App. Die Box liest nur Werte. Sie schaltet oder verstellt nichts an deiner Batterie.</p>', wFoot(wPickBtn('Batterie'), wBtn('search', 'Erneut suchen', 0, wiz.busy)));
+      const packs = batPacks();
+      const got = macs.length > 0 && macs.every((_, i) => packs[i]);
+      const fail = !got && wiz.slow;
+      return wPage(wHead('bat'), wTitle('bat', got ? (macs.length > 1 ? 'Deine Batterien sind dabei' : 'Deine Batterie ist dabei') : fail ? 'Noch keine Antwort' : 'Ladestand wird gelesen …', got ? 'Vergleiche den Wert gern mit der MOLL-App.' : fail ? 'Die Box versucht es alle zwei Minuten weiter.' : 'Das dauert meist unter einer Minute.') +
+        `<div class="bottles${macs.length === 1 ? ' one' : ''}">${macs.map((_, i) => {
+          const p = packs[i];
+          return `<div class="bottle">${wPack(p ? p.soc : null)}<div><div class="pct">${p ? Math.round(p.soc) : '…'}<small>${NB}%</small></div><div class="bname">${macs.length > 1 ? `Batterie ${i + 1}` : 'Batterie'}</div><div class="kg">${p ? `${deN(p.v, 2)}${NB}V` : fail ? 'antwortet nicht' : 'wird gelesen …'}</div></div></div>`;
+        }).join('')}</div>` + (fail ? wHelp([...close, 'Ist es wirklich eine MOLL-Batterie? Andere Marken melden sich manchmal ähnlich, lassen sich aber nicht auslesen.']) : got && macs.length > 1 ? '<p class="hint">Die App zeigt beide zusammen als eine Bordbatterie an.</p>' : '') +
+        '<button class="linkbtn mid" data-a="again">Andere Batterie suchen</button>', wFoot(wBtn('next', got ? 'Passt, weiter' : 'Weiter, ohne zu warten', got || fail)));
+    },
+
+    done: () => {
+      const on = boxOnline();
+      const heat = on && cpOk();
+      const nm = gasNames().map(esc);
+      const gm = pairedMacs();
+      const bats = batMacs().filter(Boolean).length || batPacks().length;
+      const noGas = boxNo() & NO_GAS;
+      const noBat = boxNo() & NO_BAT;
+      const kg = bottleKg() + NB + 'kg';
+      const all = heat && (gm.some(Boolean) || noGas || !canPair()) && (bats || noBat || !canBat());
+      return wPage('', `<div class="wz-hello"><span class="big${all ? '' : ' part'}">${wSvg(all ? 'ok' : 'bad')}</span><h2 tabindex="-1">${all ? 'Alles startklar!' : 'Fast fertig'}</h2><p>${all ? 'Ab jetzt hast du deinen Camper im Blick, egal wo du bist.' : 'Du kannst die App schon benutzen. Den Rest holst du jederzeit in den Einstellungen nach.'}</p></div>
+        <ul class="checks card">
+          ${heat ? wCheck('ok', 'Heizung', 'verbunden') : wCheck('bad', 'Heizung', on ? 'nicht gefunden' : 'Box nicht erreichbar', 'conn')}
+          ${gm.every(Boolean) ? wCheck('ok', 'Gas', `${nm[0]} und ${nm[1]}, je ${kg}<br>In Benutzung: ${nm[activeGas() || 0]}`) : gm.some(Boolean) ? wCheck('ok', 'Gas', `${nm[gm[0] ? 0 : 1]}, ${kg}`) : noGas ? wCheck('skip', 'Gas', 'keine Gassensoren') : wCheck('skip', 'Gas', 'noch nicht eingerichtet', canPair() && 'gas')}
+          ${bats ? wCheck('ok', 'Batterie', bats > 1 ? 'zwei MOLL-Batterien' : 'eine MOLL-Batterie') : noBat ? wCheck('skip', 'Batterie', 'keine MOLL-Batterie') : wCheck('skip', 'Batterie', canBat() ? 'noch nicht eingerichtet' : 'möglich nach dem nächsten Update der Box', canBat() && 'bat')}
+        </ul>
+        <p class="hint">Zweites Handy? Dort nur den QR-Code aus dem Heft scannen. Die Einrichtung steckt schon in der Box.</p>`, wFoot(wBtn('later', 'Zur App', 1)));
+    },
+  };
+
+  // ---------- assistant: flow ----------
+  const W_ORDER = ['welcome', 'conn', 'gas', 'bat', 'done'];
+  const wNext = (d) => wGo(W_ORDER[W_ORDER.indexOf(wiz.view) + d]);
+  function wGo(v) {
+    Object.assign(wiz, { view: v, sub: '', err: '', busy: false, slow: false, pick: [], at: Date.now() });
+    if (v === 'conn') wiz.sub = 'run';
+    if (v === 'gas') pairedMacs().some(Boolean) ? wGasPage() : (wiz.sub = 'ask');
+    if (v === 'bat') wiz.sub = batMacs().some(Boolean) ? 'set' : 'ask';
+  }
+  // the page with names, side and size starts with what the box knows
+  function wGasPage() {
+    const c = boxCfg();
+    Object.assign(wiz, { sub: 'set', at: Date.now(), slow: false, names: [c.ga || '', c.gb || ''], act: activeGas() || 0, kg: bottleKg() });
+    wLevels();
+  }
+  // keep the level by sensor: after swapping the sides the box reads both again, which takes minutes
+  function wLevels() {
+    const s = box.state || {};
+    [s.gas_a, s.gas_b].forEach((g) => g && g.mac && num(g.level) != null && (wiz.levels[g.mac] = g.level));
+  }
+  // One command at a time; done() runs when the box has confirmed it
+  function wSend(obj, done) {
+    const seq = Math.max(Date.now(), wiz.seq + 1);
+    wiz.err = '';
+    if (!link || !boxOnline() || !link.sendCmd(Object.assign({ seq, src: 'app' }, obj))) {
+      wiz.err = 'Die Box ist gerade nicht erreichbar, nichts gespeichert.';
+      return false;
+    }
+    Object.assign(wiz, { seq, busy: true, done });
+    clearTimeout(wiz.timer);
+    wiz.timer = setTimeout(() => {
+      if (!wiz || wiz.seq !== seq || !wiz.busy) return;
+      Object.assign(wiz, { busy: false, done: null, err: 'Die Box hat das nicht bestätigt. Bitte versuch es noch einmal.' });
+      if (wiz.sub === 'run') wiz.sub = 'ask';
+      wDraw();
+    }, 25000);
+    return true;
+  }
+  const wStop = () => link && boxOnline() && link.sendCmd({ seq: Date.now(), pair: { stop: 1 }, src: 'app' });
+  function wSearch() {
+    const bat = wiz.view === 'bat';
+    Object.assign(wiz, { pick: [], since: Date.now() });
+    box.scan = null;
+    if (wSend({ pair: bat ? { scan: 120, what: 'bat' } : { scan: 120 } }, () => (wiz.searchAt = Date.now()))) Object.assign(wiz, { sub: 'run', searchAt: Date.now() });
+  }
+  // The search runs longer than needed: stop as soon as the expected two are there, or one and no second one shows up
+  function wSearchTick() {
+    if (wiz.sub !== 'run' || wiz.view === 'conn' || wiz.busy) return;
+    const bat = wiz.view === 'bat';
+    const t = (Date.now() - wiz.searchAt) / 1000;
+    const n = wList().filter((c) => c.rssi >= WEAK_RSSI && c.seen >= 2).length;
+    const over = box.scan && box.scan.done && box.scan.at >= wiz.since;
+    if (!(over || (n >= 2 && t >= (bat ? 8 : 12)) || (n === 1 && t >= (bat ? 25 : 45)) || t >= (bat ? 60 : 90))) return;
+    if (!over) wStop();
+    const L = wOffer();
+    const sug = bat ? null : pairSuggestion(wList());
+    wiz.pick = L.length <= 2 ? L.map((c) => c.mac) : sug || [];
+    wiz.sub = 'found';
+  }
+  function wTake() {
+    const bat = wiz.view === 'bat';
+    wList().forEach((c) => c.name && (wiz.devs[c.mac] = c.name));
+    const p = wList().map((c) => c.mac).filter((m) => wiz.pick.includes(m)); // strongest first
+    const cur = bat ? batMacs() : pairedMacs();
+    // a sensor that was already paired keeps its side
+    const at = [0, 1].map((i) => (p.includes(cur[i]) ? cur[i] : null));
+    p.filter((m) => !at.includes(m)).forEach((m) => (at[at[0] ? 1 : 0] = m));
+    const [a, b] = at.map((m) => m || '');
+    wSend({ pair: bat ? { ba: a, bb: b } : { a, b } }, () => (bat ? Object.assign(wiz, { sub: 'set', at: Date.now(), slow: false }) : wGasPage()));
+  }
+  const WA = {
+    start: () => wGo('conn'),
+    later: () => {
+      if (wiz.view === 'done' && hasBat()) pickTab('batt');
+      $('wiz').close();
+    },
+    recheck: () => wGo('conn'),
+    wifi: () => wWifi(),
+    next: () => wNext(1),
+    skip: () => {
+      if (wiz.sub === 'run') wStop();
+      wNext(1);
+    },
+    back: () => {
+      const v = wiz.view;
+      if (v === 'conn') {
+        if (wiz.wifi && !wiz.first && wiz.sub !== 'run') return Object.assign(wiz, { wifi: false });
+        return wGo('welcome');
+      }
+      if (wiz.sub === 'run') wStop();
+      if (['run', 'found'].includes(wiz.sub)) Object.assign(wiz, { sub: 'ask', err: '', busy: false });
+      else wNext(-1);
+    },
+    stop: () => {
+      wStop();
+      Object.assign(wiz, { sub: 'ask', busy: false, err: '' });
+    },
+    search: wSearch,
+    again: () => Object.assign(wiz, { sub: 'ask', err: '' }),
+    keep: () => (wiz.view === 'gas' ? wGasPage() : Object.assign(wiz, { sub: 'set', err: '' })),
+    // "I do not have that": remember it in the box, so nobody is asked again
+    none: () => {
+      const bat = wiz.view === 'bat';
+      const save = () => wSend({ set: { no: boxNo() | (bat ? NO_BAT : NO_GAS) } }, () => wNext(1));
+      if (bat && batMacs().some(Boolean)) wSend({ pair: { ba: '', bb: '' } }, save);
+      else if (canBat()) save();
+      else wNext(1); // older firmware cannot store it
+    },
+    pick: (m) => {
+      const i = wiz.pick.indexOf(m);
+      if (i >= 0) wiz.pick.splice(i, 1);
+      else wiz.pick = [...wiz.pick.slice(-1), m];
+    },
+    take: wTake,
+    swap: () => {
+      const [a, b] = pairedMacs();
+      wSend({ pair: { a: b || '', b: a || '' } }, () => {});
+    },
+    act: (i) => (wiz.act = +i),
+    kg: (k) => (wiz.kg = +k),
+    savegas: () => {
+      const m = pairedMacs();
+      const set = { act: m[0] && m[1] ? wiz.act : m[0] ? 0 : 1 };
+      [['ga', 0], ['gb', 1]].forEach(([k, i]) => m[i] && (set[k] = wiz.names[i].trim().slice(0, 14)));
+      if (canBat()) Object.assign(set, { kg: wiz.kg, no: boxNo() & ~NO_GAS });
+      prefs.kg = wiz.kg;
+      store.set(K_PREFS, prefs);
+      wSend({ set }, () => wNext(1));
+    },
+    goto: (v) => wGo(v),
+  };
+  function wWifi() {
+    Object.assign(wiz, { wifi: true, view: 'conn', sub: '', wifiAt: Date.now() });
+    if (mode === 'live') store.set(K_WIZ, { id: cfg.id, at: wiz.wifiAt });
+  }
+  function wizOpen(view, first) {
+    wizWait = false;
+    wEnd();
+    wiz = { view: 'welcome', sub: '', first: !!first, wifi: !!first || neverSetUp(), wifiAt: Date.now(), err: '', busy: false, seq: 0, done: null, pick: [], names: ['', ''], act: 0, kg: 11, levels: {}, devs: {}, since: 0 };
+    wizShown = wizHtml = '';
+    if (view !== 'welcome') wGo(view);
+    if (!$('wiz').open) $('wiz').showModal();
+    clearInterval(wizTimer);
+    wizTimer = setInterval(wTick, 1000);
+    wDraw();
+  }
+  // time-driven steps, also run on every message of the box
+  function wTick() {
+    if (!wiz) return;
+    const on = boxOnline();
+    wLevels();
+    const t = Date.now() - wiz.at;
+    if (wiz.view === 'conn') {
+      if (wiz.sub === 'run' && (on ? t > 1200 : t > 6000)) {
+        wiz.sub = '';
+        if (!on && wiz.wifi) wWifi();
+      } else if (!wiz.sub && on && wiz.wifi) {
+        // the box has just shown up in the WiFi
+        wiz.wifi = false;
+        wGo('conn');
+      }
+      if (on) store.del(K_WIZ);
+    }
+    if (wiz.sub === 'set' && t > (wiz.view === 'bat' ? 75000 : 300000)) wiz.slow = true;
+    wSearchTick();
+    wDraw();
+  }
+  function wState(obj) {
+    if (!wiz) return;
+    if (wiz.busy && obj.cmd_seq === wiz.seq) {
+      const f = wiz.done;
+      Object.assign(wiz, { busy: false, done: null });
+      clearTimeout(wiz.timer);
+      f();
+    }
+    wTick();
+  }
+  function wDraw() {
+    if (!wiz) return;
+    const host = $('wiz');
+    const key = wiz.view + wiz.sub + (wiz.view === 'conn' ? boxOnline() + '' + wiz.wifi : '');
+    const ae = document.activeElement;
+    // never redraw under the keyboard
+    if (key === wizShown && ae && ae.dataset.n != null && host.contains(ae)) return;
+    const html = WV[wiz.view]();
+    if (html === wizHtml) return;
+    const m = host.querySelector('main');
+    const top = m && key === wizShown ? m.scrollTop : 0;
+    const foc = ae && host.contains(ae) && ae.dataset.a ? `[data-a="${ae.dataset.a}"]` + (ae.dataset.id ? `[data-id="${CSS.escape(ae.dataset.id)}"]` : '') : '';
+    host.innerHTML = html;
+    host.querySelector('main').scrollTop = top;
+    const f = key !== wizShown ? host.querySelector('h2') : foc && host.querySelector(foc);
+    if (f) f.focus({ preventScroll: true });
+    wizShown = key;
+    wizHtml = html;
+  }
+  $('wiz').addEventListener('click', (e) => {
+    const d = e.target.closest('summary');
+    if (d) wiz.help = !d.parentElement.open;
+    const b = e.target.closest('[data-a]');
+    if (!b || b.disabled || !wiz) return;
+    if (document.activeElement.dataset.n != null) document.activeElement.blur(); // iOS leaves the focus in the field
+    WA[b.dataset.a](b.dataset.id);
+    if (wiz) wDraw();
+  });
+  $('wiz').addEventListener('input', (e) => {
+    const i = e.target.dataset.n;
+    if (i == null) return;
+    wiz.names[i] = e.target.value;
+    const b = $('wiz').querySelector(`[data-a="act"][data-id="${i}"]`);
+    if (b) b.textContent = wiz.names[i].trim() || wSide(+i);
+  });
+  // after typing: draw what arrived meanwhile, but leave time for the tap that ended the typing
+  $('wiz').addEventListener('focusout', () => setTimeout(wDraw, 350));
+  $('wiz').addEventListener('keydown', (e) => e.key === 'Enter' && e.target.dataset.n != null && e.target.blur());
+  function wEnd() {
+    if (!wiz) return;
+    if (wiz.sub === 'run' && wiz.view !== 'conn') wStop();
+    clearTimeout(wiz.timer);
+    clearInterval(wizTimer);
+    wiz = null;
+    store.del(K_WIZ);
+  }
+  $('wiz').addEventListener('close', () => {
+    if ($('wiz').open) return; // the event comes late: the assistant is open again already
+    wEnd();
+    $('wiz').replaceChildren();
+    render();
+  });
+  // continue where something is missing
+  const wResume = () => wizOpen(!boxOnline() || !cpOk() ? 'conn' : gasTodo() ? 'gas' : batTodo() ? 'bat' : 'conn');
+  $('todo-go').addEventListener('click', wResume);
+  // After adding a box: wait until the box state is here (retained), or a few seconds if the box was never online
+  function wizCheck() {
+    if (!wizWait || mode !== 'live' || box.conn !== 'up') return void (wizUpAt = 0);
+    wizUpAt = wizUpAt || Date.now();
+    if (!box.state && Date.now() - wizUpAt < 4000) return void setTimeout(render, 4100);
+    if (setupTodo().length) wizOpen('welcome', true);
+    else wizWait = false;
+  }
 
   // refresh "vor X Min." and staleness; reconnect when the app comes back to the front
   setInterval(() => {
@@ -2264,6 +2768,8 @@
     startDemo();
   } else if (cfg && store.get(K_MODE) !== 'demo') {
     startLive();
+    // the phone was in the WiFi of the box and the app had to start again
+    if ((store.get(K_WIZ) || {}).id === cfg.id) wizOpen('conn', true);
   } else if (store.get(K_MODE) === 'demo') {
     startDemo();
   } else {
