@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.9.0';
+  const APP_VERSION = '1.10.0';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -270,6 +270,11 @@
   // ---------- gas sensor pairing (firmware A-0.4.0+, contract section 9) ----------
   // only boxes that report gas_x.mac can pair; mac null = slot not paired
   const canPair = () => !!(box.state && box.state.gas_a && typeof box.state.gas_a === 'object' && 'mac' in box.state.gas_a);
+  // firmware A-0.12.0+ also reads Mopeka sensors; gas_x.k = kind of the paired sensor
+  const canMopeka = () => canPair() && 'k' in box.state.gas_a;
+  // a Mopeka that is heard but gets no usable echo: not attached well, or the bottle is nearly empty
+  const noEcho = (g) => !!g && g.k === 'mopeka' && num(g.level) == null && num(g.batt) != null;
+  const wrongSensor = () => `passt nicht, ist das ein LevelControl${canMopeka() ? ' oder Mopeka' : ''}?`;
   const pairedMacs = () => {
     const s = box.state || {};
     return [(s.gas_a && s.gas_a.mac) || null, (s.gas_b && s.gas_b.mac) || null];
@@ -280,6 +285,8 @@
   const sigText = (r) => ['', 'schwach', 'mittel', 'stark', 'sehr stark'][sigBars(r)];
   // exactly two sensors clearly stronger than all others -> suggest them (owner still confirms)
   function pairSuggestion(list) {
+    const pressed = (list || []).filter((c) => c.sync); // Mopeka: the owner pressed the button on the sensor
+    if (pressed.length === 2) return pressed.map((c) => c.mac);
     const ok = (list || []).filter((c) => num(c.rssi) != null && c.seen >= 2);
     if (ok.length < 2) return null;
     const [x, y, z] = ok;
@@ -345,6 +352,8 @@
   const mqWide = matchMedia('(min-width:700px)');
   const mqLand = matchMedia('(min-width:1100px)');
   const isWide = () => document.body.classList.contains('wide');
+  // temperature sensors: only the demo has them so far, the boxes cannot read any yet
+  const hasTemp = () => !!(box.state && Array.isArray(box.state.temps) && box.state.temps.length);
   function layout() {
     const wide = mqWide.matches && !$('views').hidden;
     const land = wide && mqLand.matches;
@@ -354,11 +363,17 @@
     document.body.classList.toggle('batt', batt);
     $('tabbatt').hidden = !batt;
     $('peek-batt').hidden = $('peek-batt2').hidden = !batt;
-    if (!batt && tab === 'batt') showTab('heizung');
+    const temp = hasTemp();
+    document.body.classList.toggle('temp', temp);
+    $('tabtemp').hidden = !temp;
+    if ((!batt && tab === 'batt') || (!temp && tab === 'temp')) showTab('heizung');
     if (batt && autoTab) showTab('batt');
     if (land) $('view-gas').insertBefore($('roomcard'), $('factscard'));
     else if (wide && batt) $('view-batt').append($('roomcard'));
     else $('view-heizung').append($('roomcard'));
+    $(wide && batt ? 'view-batt' : 'view-temp').append($('t-card'));
+    $(wide && batt ? (land ? 'view-heizung' : 'view-batt') : 'view-temp').append($('t-chartcard'));
+    $('t-card').hidden = $('t-chartcard').hidden = !temp;
     showViews();
     keepAwake();
   }
@@ -366,6 +381,7 @@
     $('view-batt').hidden = !showBat() || (!isWide() && tab !== 'batt');
     $('view-heizung').hidden = !isWide() && tab !== 'heizung';
     $('view-gas').hidden = !isWide() && tab !== 'gas';
+    $('view-temp').hidden = !hasTemp() || (!isWide() && tab !== 'temp');
   }
   [mqWide, mqLand].forEach((m) =>
     m.addEventListener('change', () => {
@@ -450,8 +466,11 @@
     // gas: a nearly empty bottle gets a clear call to action
     if (own && forGas && box.state) {
       const miss = gasMissing();
-      if (miss.length === 2) out.push(banner('bad', 'Keine Gassensoren gefunden.', 'Die Box empfängt keinen Sensor. Sind die Sensoren montiert, nah genug an der Box und die Batterien in Ordnung?'));
-      else if (miss.length) out.push(banner('warn', 'Gassensor „' + miss[0] + '“ meldet sich nicht.', 'Ist er montiert, nah genug an der Box und die Batterie in Ordnung?'));
+      const weak = miss.length ? [box.state.gas_a, box.state.gas_b].map((g, i) => (noEcho(g) ? gasNames()[i] : null)).filter(Boolean) : [];
+      if (weak.length) out.push(banner('warn', `Gassensor „${weak.join('“ und „')}“ misst gerade nicht.`, 'Er meldet sich, bekommt aber kein klares Signal. Sitzt er fest und mittig unter der Flasche? Auch eine fast leere Flasche kann der Grund sein.'));
+      const dead = miss.filter((n) => !weak.includes(n));
+      if (dead.length === 2) out.push(banner('bad', 'Keine Gassensoren gefunden.', 'Die Box empfängt keinen Sensor. Sind die Sensoren montiert, nah genug an der Box und die Batterien in Ordnung?'));
+      else if (dead.length) out.push(banner('warn', 'Gassensor „' + dead[0] + '“ meldet sich nicht.', 'Ist er montiert, nah genug an der Box und die Batterie in Ordnung?'));
       const [a, b] = gasLevels();
       const nm = gasNames();
       const crit = [[nm[0], a], [nm[1], b]].filter(([, v]) => level(v) === 'crit').map(([n]) => n);
@@ -613,6 +632,7 @@
     reachEl.classList.toggle('soft', !r || !r.days);
     let reachTxt = '';
     if (un[0] && un[1]) reachEl.innerHTML = 'Noch keine Gassensoren gekoppelt<small>Tippe unten auf „Gassensoren jetzt koppeln“, die Box sucht dann deine Sensoren.</small>';
+    else if (miss.length === 2 && [box.state.gas_a, box.state.gas_b].some(noEcho)) reachEl.innerHTML = 'Gerade kein Füllstand<small>Ein Sensor meldet sich, misst aber nicht.</small>';
     else if (miss.length === 2) reachEl.innerHTML = 'Keine Gassensoren gefunden<small>Die Box empfängt keinen Sensor.</small>';
     else if (!known.length) reachEl.innerHTML = 'Noch keine Füllstände<small>Die Sensoren melden sich nach dem Start der Box.</small>';
     else if (!r) reachEl.innerHTML = `Verbrauch wird noch ermittelt<small>dafür braucht die App mindestens 24${NB}Stunden Verlauf</small>`;
@@ -804,9 +824,87 @@
     }
   }
 
+  // ---------- temperature sensors ----------
+  let tempSel = -1; // -1 = not chosen yet: start with the first sensor that watches for frost, usually outside
+  const deg = (v) => (Math.abs(v) < 0.5 ? 0 : Math.round(v)).toLocaleString('de-DE').replace('-', '−');
+  function renderTemp() {
+    if (!hasTemp()) return;
+    const L = box.state.temps;
+    const H = (box.hist && box.hist.temps) || [];
+    if (tempSel < 0 || tempSel >= L.length) tempSel = Math.max(0, L.findIndex((s) => s.w));
+    $('banners-t').replaceChildren(...(isWide() ? [] : banners(false, true, false)));
+    $('t-count').textContent = L.length === 1 ? '1 Sensor' : L.length + ' Sensoren';
+    const list = $('t-list');
+    while (list.children.length > L.length) list.lastChild.remove();
+    L.forEach((s, i) => {
+      const t = num(s.t);
+      const v = (H[i] || []).map(num).filter((x) => x != null);
+      const sub = [];
+      if (v.length > 1) sub.push(`24${NB}Std.: ${deg(Math.min(...v))} bis ${deg(Math.max(...v))}${NB}°C`);
+      if (num(s.rh) != null) sub.push(`${Math.round(s.rh)}${NB}%${NB}Feuchte`);
+      // w = keep an eye on frost (outside, water tank), not in the fridge
+      const flag = t == null || !s.w ? '' : t <= 0 ? 'Frost' : t <= 4 ? 'Frostgefahr' : '';
+      let b = list.children[i];
+      if (!b) {
+        b = el('button', { class: 'trow', type: 'button' });
+        b.addEventListener('click', () => {
+          tempSel = i;
+          renderTemp();
+        });
+        list.append(b);
+      }
+      b.setAttribute('aria-pressed', i === tempSel);
+      b.innerHTML = `<span class="tx"><b><span>${esc(s.n)}</span>${flag ? `<span class="flag">${flag}</span>` : ''}</b><small>${sub.join(' · ')}</small></span><span class="tv${flag ? ' cold' : ''}">${de1(t).replace('-', '−')}<small>°C</small></span><i class="dot" aria-hidden="true"></i>`;
+    });
+    const s = L[tempSel];
+    $('t-title').textContent = `${s.n} · 24${NB}Std.`;
+    $('t-now').textContent = num(s.t) == null ? '' : de1(num(s.t)).replace('-', '−') + ' °C';
+    tempChart($('t-chart'), H[tempSel], s.n);
+  }
+  function openTempNames() {
+    $('temp-names').replaceChildren(
+      ...box.state.temps.map((s, i) => {
+        const d = el('div', { class: 'field' });
+        d.append(el('label', { for: 'tn' + i }, `Sensor ${i + 1} · jetzt ${de1(num(s.t)).replace('-', '−')} °C`), el('input', { id: 'tn' + i, maxlength: 16, value: s.n }));
+        return d;
+      }),
+    );
+    $('dlg-temp').showModal();
+  }
+  function tempChart(host, raw, name) {
+    const vals = (raw || []).map(num);
+    const valid = vals.filter((v) => v != null);
+    if (valid.length < 2) return void host.replaceChildren(el('p', { class: 'empty' }, 'Der Verlauf beginnt gerade. Die erste Linie kommt nach etwa einer Stunde.'));
+    const n = vals.length - 1;
+    const step = box.hist.room_step || 1800;
+    const end = (num(box.hist.ts) || Date.now() / 1000) * 1000;
+    const span = Math.max(...valid) - Math.min(...valid);
+    const tick = span > 14 ? 10 : span > 6 ? 5 : 2;
+    let lo = Math.floor(Math.min(...valid) / tick) * tick;
+    let hi = Math.ceil(Math.max(...valid) / tick) * tick;
+    if (hi - lo < 2 * tick) hi = lo + 2 * tick;
+    const W = 300, H = 124, Lf = 30, R = 6, T = 8, B = 22;
+    const xs = (i) => Lf + ((W - Lf - R) * i) / n;
+    const ys = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+    let g = '';
+    for (let v = lo; v <= hi; v += tick) g += `<line x1="${Lf}" x2="${W - R}" y1="${ys(v)}" y2="${ys(v)}" style="stroke:${v === 0 ? '#4a9bd6' : 'var(--line)'}"${v === 0 ? ' stroke-dasharray="3 3"' : ''}/><text x="${Lf - 5}" y="${ys(v) + 4}" text-anchor="end" font-size="12" style="fill:var(--faint);font-family:var(--f-mono)">${String(v).replace('-', '−')}°</text>`;
+    [[0, 'start'], [Math.round(n / 2), 'middle'], [n, 'end']].forEach(([i, a]) => (g += `<text x="${xs(i)}" y="${H - 5}" text-anchor="${a}" font-size="12" style="fill:var(--faint);font-family:var(--f-mono)">${i === n ? 'jetzt' : hhmm(end - (n - i) * step * 1000).slice(0, 2) + ' Uhr'}</text>`));
+    let line = '';
+    let pen = false;
+    let last = 0;
+    vals.forEach((v, i) => {
+      if (v == null) return (pen = false);
+      line += (pen ? 'L' : 'M') + xs(i).toFixed(1) + ' ' + ys(v).toFixed(1) + ' ';
+      pen = true;
+      last = i;
+    });
+    host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img">${g}<path d="${line}" fill="none" style="stroke:var(--ember)" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${xs(last)}" cy="${ys(vals[last])}" r="4" style="fill:var(--ember);stroke:var(--card)" stroke-width="2"/></svg>`;
+    host.firstElementChild.setAttribute('aria-label', `${name}: Temperatur der letzten 24 Stunden, zuletzt ${de1(vals[last])} Grad`);
+  }
+
   function render() {
     if (!mode) return;
-    if (document.body.classList.contains('batt') !== showBat()) layout();
+    if (document.body.classList.contains('batt') !== showBat() || document.body.classList.contains('temp') !== hasTemp()) layout();
     if (box.state) {
       autoTab = false;
       rememberBat();
@@ -824,6 +922,7 @@
     renderPlan();
     renderGas();
     renderBat();
+    renderTemp();
     // the same summary lines are shown in two views
     ['peekgas', 'peekbatt'].forEach((id) => $(id + '2').replaceChildren(...$(id).cloneNode(true).childNodes));
     renderChart();
@@ -1390,8 +1489,8 @@
       const now = Math.floor(Date.now() / 1000);
       this.s = {
         dev: 'cozycab-demo', var: 'V2.A', fw: '4.0.0-demo', ts: now, cmd_seq: 0, rssi: -64, pair: 0, gas_src: 'levelcontrol',
-        gas_a: { mac: 'D8:B6:73:8A:E1:86', chk: 1, level: 94, temp: 3.5, batt: 41, q: 3 },
-        gas_b: { mac: '90:7B:C6:43:24:5C', chk: 1, level: 32, temp: 3.6, batt: 36, q: 3 },
+        gas_a: { mac: 'D8:B6:73:8A:E1:86', k: 'levelcontrol', chk: 1, level: 94, temp: 3.5, batt: 41, q: 3 },
+        gas_b: { mac: '90:7B:C6:43:24:5C', k: 'levelcontrol', chk: 1, level: 32, temp: 3.6, batt: 36, q: 3 },
         cfg: { n: '', ga: '', gb: '', act: 1, e: 1, p1: 5, p2: 18, p3: 21, kg: 0, no: 0 },
         bat_mac: ['64:33:DB:00:00:01', '64:33:DB:00:00:02'],
         truma: { cp_plus: 1, error: 0, err_code: 0, status: 3, room: 14.2, room_set: 21, room_on: 1, water: 38.5, water_set: 40, water_on: 1, fan: 1, energy: 'gas', lin_fault: 0 },
@@ -1415,6 +1514,30 @@
       }
       this.hist = { ts: now, room_step: 1800, room, gas_step: 3600, gas_a: ga, gas_b: gb };
       this.setBat(0);
+      this.setTemps();
+    }
+    // demo: five sensors; "Innen" and "Schlafplatz" follow the room temperature of the heating
+    setTemps() {
+      this.s.temps = [
+        { n: 'Innen', t: 14.2, rh: 48 },
+        { n: 'Schlafplatz', t: 12.9, rh: 55 },
+        { n: 'Außen', t: -2.4, rh: 81, w: 1 },
+        { n: 'Kühlschrank', t: 5.1, rh: 62 },
+        { n: 'Wassertank', t: 3.2, rh: 70, w: 1 },
+      ];
+      const wave = (f) => Array.from({ length: 48 }, (_, i) => +f(i).toFixed(1));
+      this.hist.temps = [
+        this.hist.room.slice(),
+        this.hist.room.map((v) => +(v - 1.3).toFixed(1)),
+        wave((i) => -0.4 + 3.4 * Math.cos((2 * Math.PI * (i - 2)) / 70)),
+        wave((i) => 5.4 + 1.1 * Math.sin(i * 1.05)),
+        wave((i) => 6.2 - 4 * Math.sin((Math.PI * Math.min(i, 40)) / 80) + (i > 40 ? (i - 40) * 0.13 : 0)),
+      ];
+      this.hist.temps.forEach((h, i) => (h[47] = this.s.temps[i].t));
+    }
+    setTempNames(names) {
+      this.s.temps.forEach((s, i) => (s.n = names[i] || s.n));
+      this.emit();
     }
     // demo: examples for the battery view; [soc, A, °C, cells in mV] per battery, null = does not answer
     setBat(i) {
@@ -1445,6 +1568,8 @@
       this.runPlan();
       this.s.ts = Math.floor(Date.now() / 1000);
       this.hist.room[this.hist.room.length - 1] = t.room;
+      if (this.s.temps)
+        [t.room, +(t.room - 1.3).toFixed(1)].forEach((v, i) => (this.s.temps[i].t = this.hist.temps[i][47] = v));
       this.hist.ts = this.s.ts;
       this.emit();
     }
@@ -1543,15 +1668,15 @@
     fresh() {
       clearInterval(this.scanIv);
       clearTimeout(this.upIv);
-      const none = { mac: null, chk: null, level: null, temp: null, batt: null, q: null };
-      Object.assign(this.s, { gas_a: none, gas_b: Object.assign({}, none), bat: undefined, bat_mac: [null, null], pair: 0 });
+      const none = { mac: null, k: null, chk: null, level: null, temp: null, batt: null, q: null };
+      Object.assign(this.s, { gas_a: none, gas_b: Object.assign({}, none), bat: undefined, bat_mac: [null, null], pair: 0, temps: undefined });
       Object.assign(this.s.cfg, { ga: '', gb: '', act: 0, kg: 0, no: 0 });
       Object.assign(this.hist, { gas_a: [], gas_b: [], bat: undefined });
       this.cut = null;
       this.setOffline(true);
       this.upIv = setTimeout(() => this.setOffline(false), 16000);
     }
-    // demo pairing: two batteries and four LevelControls nearby, the first two belong to this camper
+    // demo pairing: two batteries, three LevelControls and a Mopeka nearby, the first two belong to this camper
     pair(cmd) {
       const p = cmd.pair;
       if (p.scan) this.what = p.what;
@@ -1562,13 +1687,13 @@
       ] : [
         { mac: 'D8:B6:73:8A:E1:86', name: 'TLC 1 vo', rssi: -58, lvl: 94 },
         { mac: '90:7B:C6:43:24:5C', name: 'TLC2 Hin', rssi: -63, lvl: 32 },
-        { mac: 'C4:5A:11:7E:02:9B', name: 'Alugas 11kg', rssi: -84, lvl: 61 },
+        { mac: 'C4:5A:11:7E:02:9B', name: 'Mopeka 7E:02:9B', rssi: -84, lvl: 61, k: 'mopeka' },
         { mac: 'F0:1D:22:93:AA:10', name: '', rssi: -93, lvl: 15 },
       ];
       const slotOf = (m) => bat ? [null, 'a', 'b'][this.s.bat_mac.indexOf(m) + 1] : (m === this.s.gas_a.mac ? 'a' : m === this.s.gas_b.mac ? 'b' : null);
       const report = (done) => {
         const n = done ? near.length : Math.min(near.length, 1 + Math.floor((Date.now() - this.scanAt) / 2500));
-        const list = near.slice(0, n).map((c) => ({ mac: c.mac, name: c.name, rssi: c.rssi, max: c.rssi + 4, seen: 3, age: 1, slot: slotOf(c.mac) }));
+        const list = near.slice(0, n).map((c) => ({ mac: c.mac, name: c.name, rssi: c.rssi, max: c.rssi + 4, seen: 3, age: 1, slot: slotOf(c.mac), k: bat ? undefined : c.k || 'levelcontrol' }));
         this.h.scan({ src: bat ? 'moll' : 'levelcontrol', left: done ? 0 : this.s.pair, done: done ? 1 : 0, list });
       };
       const end = () => {
@@ -1604,7 +1729,7 @@
           if (!(k in p)) return;
           const g = k === 'a' ? 'gas_a' : 'gas_b';
           const c = near.find((x) => x.mac === p[k]);
-          this.s[g] = { mac: p[k] || null, chk: null, level: null, temp: null, batt: null, q: null };
+          this.s[g] = { mac: p[k] || null, k: c ? c.k || 'levelcontrol' : null, chk: null, level: null, temp: null, batt: null, q: null };
           // the box reads a newly paired sensor within a few seconds
           if (c) setTimeout(() => {
             if (this.s[g].mac !== c.mac) return;
@@ -1887,6 +2012,12 @@
   document.querySelectorAll('#energy button').forEach((b) => b.addEventListener('click', () => change((s) => ((s.energy = b.dataset.v), (s.energySet = true)))));
 
   $('b-duo').addEventListener('click', () => $('dlg-batt').showModal());
+  $('t-edit').addEventListener('click', openTempNames);
+  $('temp-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (link instanceof DemoLink) link.setTempNames([...$('temp-names').querySelectorAll('input')].map((x) => x.value.trim()));
+    $('dlg-temp').close();
+  });
   $('btn-demo').addEventListener('click', startDemo);
   $('btn-scan').addEventListener('click', openScanner);
   $('demo-setup').addEventListener('click', toSetup);
@@ -2161,6 +2292,7 @@
   }
   const candName = (c) => (c && c.name ? c.name : 'Sensor ohne Namen');
   function renderPair() {
+    document.querySelectorAll('.mopeka-only').forEach((e) => (e.hidden = !canMopeka()));
     const nm = gasNames();
     const cur = pairedMacs();
     const s = box.state || {};
@@ -2178,7 +2310,8 @@
       if (cur[i]) {
         const c = byMac[cur[i]];
         txt = (c && c.name ? c.name + ' · ' : '') + cur[i];
-        if (g.chk === 0) txt += ' · passt nicht, ist das ein LevelControl?';
+        if (g.chk === 0) txt += ' · ' + wrongSensor();
+        else if (noEcho(g)) txt += ' · kein klares Signal, sitzt er richtig?';
         else if (num(g.level) != null) txt += ` · ${Math.round(g.level)}\u00a0%`;
         else txt += ' · wird ausgelesen …';
       }
@@ -2226,6 +2359,7 @@
       card.append(h);
       const tags = el('div', { class: 'tags' });
       if (isSug) tags.append(el('span', { class: 'flag use' }, 'Vorschlag für „' + nm[sug.indexOf(c.mac)] + '“'));
+      if (c.sync) tags.append(el('span', { class: 'flag use' }, 'Taste gedrückt'));
       if (c.age > 60) tags.append(el('span', { class: 'flag' }, 'zuletzt vor ' + Math.round(c.age / 60) + ' Min.'));
       if (tags.childNodes.length) card.append(tags);
       const two = el('div', { class: 'two' });
@@ -2348,7 +2482,7 @@
   const wPicks = (list, unnamed) => `<div class="picks">${list.map((c) => {
     const on = wiz.pick.includes(c.mac);
     const n = sigBars(c.rssi);
-    return `<button class="pick" role="checkbox" aria-checked="${on}" data-a="pick" data-id="${esc(c.mac)}"><span class="box">${on ? wSvg('ok') : ''}</span><span class="tx"><b>${esc(c.name || unnamed)}</b><small>Signal ${sigText(c.rssi)}${c.name ? '' : ' · ' + esc(c.mac.slice(-5))}</small></span><span class="bars" aria-hidden="true">${[5, 8, 11, 14].map((h, k) => `<i class="${k < n ? 'on' : ''}" style="height:${h}px"></i>`).join('')}</span></button>`;
+    return `<button class="pick" role="checkbox" aria-checked="${on}" data-a="pick" data-id="${esc(c.mac)}"><span class="box">${on ? wSvg('ok') : ''}</span><span class="tx"><b>${esc(c.name || unnamed)}</b><small>Signal ${sigText(c.rssi)}${c.name ? '' : ' · ' + esc(c.mac.slice(-5))}${c.sync ? ' · Taste gedrückt' : ''}</small></span><span class="bars" aria-hidden="true">${[5, 8, 11, 14].map((h, k) => `<i class="${k < n ? 'on' : ''}" style="height:${h}px"></i>`).join('')}</span></button>`;
   }).join('')}</div>`;
   const wPickBtn = (one) => {
     const n = wiz.pick.length;
@@ -2409,7 +2543,7 @@
     gas: () => {
       const paired = pairedMacs().some(Boolean);
       if (!canPair()) return wPage(wHead('gas'), wTitle('gas', 'Gas', 'Diese Box braucht erst ein Update, bevor du hier Gassensoren einrichten kannst. Sie holt es sich von selbst, sobald sie online ist.'), wFoot(wBtn('next', 'Weiter', 1)));
-      if (wiz.sub === 'ask') return wPage(wHead('gas', 1), wTitle('gas', 'Gasflaschen einrichten', 'Die Box sucht jetzt die Truma-LevelControl-Sensoren unter deinen Flaschen.') +
+      if (wiz.sub === 'ask') return wPage(wHead('gas', 1), wTitle('gas', 'Gasflaschen einrichten', `Die Box sucht jetzt die Sensoren unter deinen Flaschen: Truma LevelControl${canMopeka() ? ' oder Mopeka Pro Check' : ''}.`) +
         wHelp(['Die Sensoren sitzen unter den Flaschen.', 'Die Truma-App ist geschlossen.'], 'Vorher kurz prüfen'), wFoot(wBtn('search', 'Sensoren suchen', 1, wiz.busy), paired ? wBtn('keep', 'Alles lassen, wie es ist') : wBtn('none', 'Ich habe keine Gassensoren', 0, wiz.busy)));
       if (wiz.sub === 'run') return wPage(wHead('gas', 1), wRadar('gas') + wTitle('', 'Suche läuft …', 'Das dauert meist unter einer Minute. Lass die App so lange offen.'), wFoot(wBtn('stop', 'Abbrechen')));
       const L = wOffer();
@@ -2418,7 +2552,7 @@
       if (wiz.sub === 'found') {
         const many = L.length > 2;
         return wPage(wHead('gas', 1), wTitle('gas', many ? 'Welche Sensoren sind deine?' : L.length === 1 ? 'Ein Sensor gefunden' : 'Zwei Sensoren gefunden', many ? 'In der Nähe stehen wohl noch andere Camper. Wähle deine Sensoren aus, höchstens zwei.' : L.length === 1 ? 'Ist das deiner? Dann übernimm ihn.' : 'Sind das deine? Dann übernimm sie.') +
-          wPicks(L, 'Sensor ohne Namen') + (many ? '<p class="hint">Unsicher? Deine Sensoren tragen den Namen aus der Truma-App und haben meist das stärkste Signal.</p>' : L.length === 1 ? '<p class="hint">Du hast zwei Flaschen mit Sensor? Dann such noch einmal.</p>' : ''),
+          wPicks(L, 'Sensor ohne Namen') + (many ? '<p class="hint">Unsicher? Deine Sensoren haben meist das stärkste Signal. LevelControl zeigt den Namen aus der Truma-App.' + (canMopeka() ? ' Mopeka: Drück beim Suchen die Taste am Sensor, dann steht hier „Taste gedrückt“.' : '') + '</p>' : L.length === 1 ? '<p class="hint">Du hast zwei Flaschen mit Sensor? Dann such noch einmal.</p>' : ''),
           wFoot(wPickBtn('Sensor'), wBtn('search', 'Erneut suchen', 0, wiz.busy)));
       }
       // paired: names, side, bottle in use and size. The levels arrive one after the other.
@@ -2431,14 +2565,14 @@
         const p = macs[i] ? wiz.levels[macs[i]] : null;
         const wrong = macs[i] && g.chk === 0;
         const n = wiz.devs[macs[i]];
-        const txt = !macs[i] ? 'kein Sensor' : wrong ? 'passt nicht, ist das ein LevelControl?' : p == null ? (wiz.slow ? 'antwortet noch nicht' : 'wird gelesen …') : n ? `Sensor: ${esc(n)}` : 'Füllstand';
+        const txt = !macs[i] ? 'kein Sensor' : wrong ? wrongSensor() : p == null && noEcho(g) ? 'kein klares Signal, sitzt er richtig?' : p == null ? (wiz.slow ? 'antwortet noch nicht' : 'wird gelesen …') : n ? `Sensor: ${esc(n)}` : 'Füllstand';
         return `<div class="bottle${macs[i] ? '' : ' empty'}">${wBottle(p)}<div><div class="pct">${p == null ? (macs[i] ? '…' : '–') : Math.round(p)}<small>${NB}%</small></div>${macs[i] ? '' : `<div class="bname">${wSide(i)}</div>`}<div class="kg">${txt}</div></div>${macs[i] ? `<div class="field nfield"><label for="wz-n${i}">Name ${i ? 'rechts' : 'links'}</label><input id="wz-n${i}" data-n="${i}" maxlength="14" placeholder="${wSide(i)}" value="${esc(wiz.names[i])}" autocomplete="off" enterkeyhint="done"></div>` : ''}</div>`;
       };
       return wPage(wHead('gas'), wTitle('', two ? 'Deine Flaschen' : 'Deine Flasche', two ? 'Stimmt die Seite? Gib ihnen gern Namen.' : 'Stimmt die Seite? Gib ihr gern einen Namen.') +
         `<div class="bottles">${slot(0)}${slot(1)}</div>
         <button class="btn" data-a="swap"${wiz.busy ? ' disabled' : ''}>${two ? 'Links und rechts tauschen' : 'Auf die andere Seite'}</button>` +
         (two ? `<div class="card"><p class="row-q">Welche ist gerade in Benutzung?</p>${wSeg('act', 'Flasche in Benutzung', idx.map((i) => [i, wName(i)]), wiz.act)}</div>` : '') +
-        `<div class="card"><p class="row-q">Wie groß ${two ? 'sind deine Flaschen' : 'ist deine Flasche'}?</p>${wSeg('kg', 'Flaschengröße', [5, 11].map((k) => [k, k + NB + 'kg']), wiz.kg)}</div>
+        `<div class="card"><p class="row-q">Wie groß ${two ? 'sind deine Flaschen' : 'ist deine Flasche'}?</p>${wSeg('kg', 'Flaschengröße', [5, 11].map((k) => [k, k + NB + 'kg']), wiz.kg)}${[s.gas_a, s.gas_b].some((g) => g && g.k === 'mopeka') ? '<p class="hint" style="margin-top:10px">Wichtig bei Mopeka: Der Sensor misst die Höhe des Gases. Nur mit der richtigen Größe stimmen die Prozent.</p>' : ''}</div>
         <button class="linkbtn mid" data-a="again">Andere Sensoren suchen</button>`,
         wFoot(wBtn('savegas', wiz.busy ? 'Wird gespeichert …' : 'Passt, weiter', 1, wiz.busy)));
     },
@@ -2542,7 +2676,8 @@
     if (!over) wStop();
     const L = wOffer();
     const sug = bat ? null : pairSuggestion(wList());
-    wiz.pick = L.length <= 2 ? L.map((c) => c.mac) : sug || [];
+    const pressed = L.filter((c) => c.sync).map((c) => c.mac);
+    wiz.pick = L.length <= 2 ? L.map((c) => c.mac) : pressed.length && pressed.length <= 2 ? pressed : sug || [];
     wiz.sub = 'found';
   }
   function wTake() {

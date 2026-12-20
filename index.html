@@ -29,7 +29,7 @@
    Only theme tokens are used for colours, so light and dark mode both work. */
 :root{
   --bg:#e9edf1; --app:#f7f9fb; --card:#ffffff; --line:#d3dbe3; --fg:#18222d; --dim:#4f5d6b; --faint:#667381;
-  --ember:#d9622b; --ember-text:#b34a17; --ember-soft:#fbe7dc; --ok:#1f9e83; --ok-text:#16775f; --warn:#c99312; --warn-text:#8f6400;
+  --cold:#1f6fae; --ember:#d9622b; --ember-text:#b34a17; --ember-soft:#fbe7dc; --ok:#1f9e83; --ok-text:#16775f; --warn:#c99312; --warn-text:#8f6400;
   --bad:#cf4a42; --bad-text:#b2352e; --track:#b9c4cf; --glass:#eef2f6; --brand:#e1702f; --scrim:rgba(13,18,24,.45);
   --primary-bg:#b34a17; --primary-fg:#ffffff; --seg-on:#ffffff;
   --f-display:"Manrope",system-ui,-apple-system,"Segoe UI",sans-serif;
@@ -40,12 +40,12 @@
 }
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
   --bg:#0d1218; --app:#121921; --card:#19222c; --line:#2c3845; --fg:#e8edf2; --dim:#a7b4c1; --faint:#8a97a4;
-  --ember:#f08a4b; --ember-text:#f59a62; --ember-soft:#3a2418; --ok:#3fc9a8; --ok-text:#4fd4b3; --warn:#e5b43a; --warn-text:#ecc25a;
+  --cold:#7cbdf0; --ember:#f08a4b; --ember-text:#f59a62; --ember-soft:#3a2418; --ok:#3fc9a8; --ok-text:#4fd4b3; --warn:#e5b43a; --warn-text:#ecc25a;
   --bad:#ec6a60; --bad-text:#f08178; --track:#4a5866; --glass:#1f2934; --scrim:rgba(0,0,0,.6);
   --primary-bg:#f08a4b; --primary-fg:#18222d; --seg-on:#3a4857; color-scheme:dark}}
 :root[data-theme="dark"]{
   --bg:#0d1218; --app:#121921; --card:#19222c; --line:#2c3845; --fg:#e8edf2; --dim:#a7b4c1; --faint:#8a97a4;
-  --ember:#f08a4b; --ember-text:#f59a62; --ember-soft:#3a2418; --ok:#3fc9a8; --ok-text:#4fd4b3; --warn:#e5b43a; --warn-text:#ecc25a;
+  --cold:#7cbdf0; --ember:#f08a4b; --ember-text:#f59a62; --ember-soft:#3a2418; --ok:#3fc9a8; --ok-text:#4fd4b3; --warn:#e5b43a; --warn-text:#ecc25a;
   --bad:#ec6a60; --bad-text:#f08178; --track:#4a5866; --glass:#1f2934; --scrim:rgba(0,0,0,.6);
   --primary-bg:#f08a4b; --primary-fg:#18222d; --seg-on:#3a4857; color-scheme:dark}
 
@@ -201,7 +201,8 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .wide #gas-act-box{margin-top:14px}
 /* with a battery (body.batt): landscape battery | heating | gas, portrait battery + temperature | heating + gas.
    Fixed rows without row gap, so a hidden demo bar or banner leaves no hole; the last row takes the spare height. */
-.batt .tabs{grid-template-columns:repeat(3,1fr)}
+.batt .tabs,.temp .tabs{grid-template-columns:repeat(3,1fr)}
+.batt.temp .tabs{grid-template-columns:repeat(4,1fr)}
 .wide.batt .views{gap:0 14px;grid-template-rows:auto auto auto 1fr}
 .wide.batt #demobar{grid-row:1;margin-bottom:14px}
 .wide.batt #topmsgs{grid-row:2;margin-bottom:14px}
@@ -213,6 +214,25 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .wide.land.batt #view-gas{grid-area:3/3/5/4;grid-template-columns:1fr;grid-template-rows:none;gap:12px}
 .wide.land.batt #view-gas > *{grid-area:auto;margin-bottom:0}
 .wide.batt #batfactscard{display:none}
+/* temperatures: next to a battery the cards move into the other columns (layout() in app.js), else one row below */
+.wide #view-temp{grid-column:1/-1;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
+.wide.batt #view-temp{display:none}
+.wide #banners-t{display:none}
+#banners-t{display:grid;gap:10px}
+#banners-t:empty{display:none}
+/* ---- temperature sensors ---- */
+.trow{position:relative;display:flex;align-items:center;gap:10px;width:100%;padding:13px 0;border:0;border-top:1px dashed var(--line);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.trow:first-child{border-top:0}
+.trow .tx{flex:1;min-width:0}
+.trow b{display:flex;align-items:center;gap:8px;font-size:16px}
+.trow b span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trow small{display:block;color:var(--dim);font-size:12.5px;margin-top:2px}
+.trow .tv{font:700 26px/1 var(--f-display);font-variant-numeric:tabular-nums;white-space:nowrap}
+.trow .tv small{display:inline;font-size:14px;margin-left:3px}
+.trow .cold{color:var(--cold)}
+.trow .flag{margin:0;flex:none;color:var(--cold)}
+.trow .dot{position:absolute;right:-13px;width:8px;height:8px;border-radius:50%;background:transparent}
+.trow[aria-pressed="true"] .dot{background:var(--ember)}
 /* ---- battery ---- */
 .bat-main{display:flex;align-items:center;gap:16px}
 .bat-main .reach{margin:0;flex:1;min-width:0;text-wrap:balance}
@@ -659,6 +679,20 @@ body:not(.wide) #todo{margin-bottom:10px}
         <dl class="facts" id="gasfacts"></dl>
       </div>
     </section>
+
+    <!-- Temperatures (only with sensors in the state) -->
+    <section class="view" id="view-temp" aria-label="Temperatur" hidden>
+      <div id="banners-t"></div>
+      <div class="card" id="t-card">
+        <div class="card-h"><p class="label">Temperaturen</p><span class="hint" id="t-count" style="margin:0"></span></div>
+        <div id="t-list"></div>
+        <button class="btn" id="t-edit" style="width:100%;margin-top:12px">Sensoren koppeln oder ändern</button>
+      </div>
+      <div class="card chart" id="t-chartcard">
+        <div class="card-h"><p class="label" id="t-title"></p><span class="now" id="t-now"></span></div>
+        <div id="t-chart"></div>
+      </div>
+    </section>
   </div>
 
   <nav class="tabs pad-x" id="tabs" aria-label="Ansichten" hidden>
@@ -673,6 +707,10 @@ body:not(.wide) #todo{margin-bottom:10px}
     <button class="tab" data-tab="gas" id="tabgas">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2h6v2.2c2.4.8 4 3 4 5.6V19a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V9.8c0-2.6 1.6-4.8 4-5.6V2zm-1 9v8a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-8H8z" style="fill:currentColor"/></svg>
       Gas<span class="badge" aria-label="Flasche fast leer"></span>
+    </button>
+    <button class="tab" data-tab="temp" id="tabtemp" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a3.4 3.4 0 0 0-3.4 3.4v8A5.2 5.2 0 1 0 17 17.6c0-1.7-.8-3.2-2-4.2V5.4A3 3 0 0 0 12 2zm0 2c.8 0 1.4.6 1.4 1.4v9l.5.3a3.2 3.2 0 1 1-3.8 0l.5-.3v-9c0-.8.6-1.4 1.4-1.4zm-.9 5v6.2a2.3 2.3 0 1 0 1.8 0V9z" style="fill:currentColor"/></svg>
+      Temperatur
     </button>
   </nav>
 </div>
@@ -755,11 +793,21 @@ body:not(.wide) #todo{margin-bottom:10px}
   </div>
 </dialog>
 
+<!-- ===== Temperature sensors sheet ===== -->
+<dialog class="sheet" id="dlg-temp" aria-labelledby="temp-h">
+  <form class="sheet-in" id="temp-form" autocomplete="off">
+    <div class="sheet-h"><h2 id="temp-h">Temperatursensoren</h2><button class="icon-btn" type="button" data-close aria-label="Schließen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z" style="fill:currentColor"/></svg></button></div>
+    <p class="muted">Gib jedem Sensor einen Namen, zum Beispiel nach dem Platz, an dem er liegt. Bis zu 5 Sensoren sind möglich.</p>
+    <div id="temp-names" style="display:grid;gap:10px"></div>
+    <button class="btn primary" type="submit">Speichern</button>
+  </form>
+</dialog>
+
 <!-- ===== Gas sensor pairing sheet ===== -->
 <dialog class="sheet" id="dlg-pair" aria-labelledby="pair-h">
   <div class="sheet-in">
     <div class="sheet-h"><h2 id="pair-h">Gassensoren koppeln</h2><button class="icon-btn" data-close aria-label="Schließen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z" style="fill:currentColor"/></svg></button></div>
-    <p class="muted">Die Box sucht Truma-LevelControl-Sensoren in der Nähe. Deine eigenen haben meist das stärkste Signal und den Namen, den du in der Truma-App vergeben hast.</p>
+    <p class="muted">Die Box sucht Gassensoren in der Nähe. Deine eigenen haben meist das stärkste Signal. LevelControl zeigt den Namen aus der Truma-App<span class="mopeka-only">, Mopeka die letzten Zeichen seiner Nummer</span>.</p>
     <div class="pair-slots" id="pair-slots"></div>
     <div class="pair-status" id="pair-status" role="status"><span class="dot"></span><span id="pair-status-txt"></span></div>
     <div class="cands" id="pair-list"></div>
@@ -770,7 +818,7 @@ body:not(.wide) #todo{margin-bottom:10px}
       <button class="btn" id="pair-again">Erneut suchen</button>
       <button class="btn" id="pair-done">Fertig</button>
     </div>
-    <p class="hint">Unsicher, welcher Sensor deiner ist? Gib deinen Sensoren in der Truma-App eindeutige Namen und suche erneut.</p>
+    <p class="hint">Unsicher, welcher Sensor deiner ist? Gib ihm in der Truma-App einen eindeutigen Namen und suche erneut.<span class="mopeka-only"> Bei Mopeka drückst du während der Suche die Taste am Sensor, dann steht hier „Taste gedrückt“.</span></p>
   </div>
 </dialog>
 
@@ -811,7 +859,7 @@ body:not(.wide) #todo{margin-bottom:10px}
     <p class="muted" id="p-full" style="text-align:center" hidden>Alle 6 Einträge sind belegt. Für einen neuen musst du einen löschen.</p>
     <p class="pmsg" id="p-msg" aria-live="polite"></p>
     <ul class="tips">
-      <li><span>Vor dem Tanken oder wenn der Camper abgestellt ist: Zeitplan ausschalten, sonst geht die Heizung von selbst an.</span></li>
+      <li><span>An der Tankstelle und in der Garage muss eine Gasheizung aus sein, so schreibt es Truma vor. Denk daran, wenn der Zeitplan läuft.</span></li>
       <li><span>Änderst du etwas von Hand, gilt das bis zur nächsten Schaltung im Plan.</span></li>
       <li><span>Der Plan läuft in der Box. Handy und Tablet können aus sein.</span></li>
       <li id="p-zone" hidden><span></span></li>
