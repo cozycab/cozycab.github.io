@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.10.0';
+  const APP_VERSION = '1.10.1';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -902,6 +902,7 @@
     host.firstElementChild.setAttribute('aria-label', `${name}: Temperatur der letzten 24 Stunden, zuletzt ${de1(vals[last])} Grad`);
   }
 
+  const leaveText = () => (cfg ? 'Zurück zu meiner Box' : 'Echte Box einrichten');
   function render() {
     if (!mode) return;
     if (document.body.classList.contains('batt') !== showBat() || document.body.classList.contains('temp') !== hasTemp()) layout();
@@ -912,6 +913,7 @@
     $('name').textContent = displayName();
     // line below the logo: camper name only; the age is in the sync line and the offline banner
     $('demobar').hidden = mode !== 'demo';
+    $('demo-setup').textContent = leaveText();
     connPill();
     const wide = isWide();
     $('banners-top').replaceChildren(...(wide ? banners(false, true, false) : []));
@@ -1780,6 +1782,8 @@
     setSync('idle');
   }
   function startDemo() {
+    // drop ?demo from the address, otherwise a reload after "back to my box" would end in the demo again
+    if (/demo/.test(location.search + location.hash)) history.replaceState(null, '', location.pathname);
     resetBox();
     mode = 'demo';
     store.set(K_MODE, 'demo');
@@ -1839,6 +1843,8 @@
   }
   let pending = null;
   function offerImport(text) {
+    // the demo code from the showcase booklet, scanned inside the app
+    if (/[?#]demo\b/.test(text || '')) return startDemo();
     let c;
     try {
       c = parseSetup(text);
@@ -2020,7 +2026,9 @@
   });
   $('btn-demo').addEventListener('click', startDemo);
   $('btn-scan').addEventListener('click', openScanner);
-  $('demo-setup').addEventListener('click', toSetup);
+  // a box that is already set up stays stored while the demo runs
+  const leaveDemo = () => (cfg ? startLive() : toSetup());
+  $('demo-setup').addEventListener('click', leaveDemo);
   $('imp-ok').addEventListener('click', () => {
     $('dlg-import').close();
     if (pending) applyCfg(pending);
@@ -2093,7 +2101,8 @@
     document.querySelectorAll('#s-awake button').forEach((b) => b.setAttribute('aria-pressed', String((prefs.awake !== false) === (b.dataset.v === '1'))));
     $('s-demo').hidden = mode !== 'demo';
     $('s-remove').hidden = mode === 'demo' || !cfg;
-    $('s-rescan').textContent = mode === 'demo' ? 'Echte Box einrichten' : 'Andere Box einrichten (QR scannen)';
+    $('s-demo-go').hidden = mode === 'demo';
+    $('s-rescan').textContent = mode === 'demo' ? leaveText() : 'Andere Box einrichten (QR scannen)';
     if (link instanceof DemoLink) {
       $('s-demo-off').textContent = link.off ? 'Box wieder online schalten' : 'Box offline schalten';
       $('s-demo-gas').textContent = link.gasLow ? 'Gas wieder normal' : 'Gas fast leer';
@@ -2239,8 +2248,12 @@
   });
   $('s-rescan').addEventListener('click', () => {
     $('dlg-settings').close();
-    if (mode === 'demo') toSetup();
+    if (mode === 'demo') leaveDemo();
     else openScanner();
+  });
+  $('s-demo-go').addEventListener('click', () => {
+    $('dlg-settings').close();
+    startDemo();
   });
   $('s-remove').addEventListener('click', async () => {
     $('dlg-settings').close();
