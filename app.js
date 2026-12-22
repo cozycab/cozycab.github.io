@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.11.1';
+  const APP_VERSION = '1.11.2';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -855,9 +855,9 @@
       const quiet = t == null || (age != null && age >= TEMP_QUIET);
       const bat = num(s.b);
       const info = [];
-      if (quiet) info.push(age == null ? 'Kein Empfang seit dem Start der Box' : `Zuletzt gehört vor ${agoText(age)}`);
-      else if (age != null && age >= 120) info.push(`zuletzt vor ${agoText(age)}`);
       if (bat != null && !quiet) info.push(bat <= TEMP_LOW_BAT ? `<span class="lowb">Batterie ${bat}${NB}% · bald wechseln</span>` : `Batterie ${bat}${NB}%`);
+      if (quiet) info.push(age == null ? 'Kein Empfang seit dem Start der Box' : `Zuletzt gehört vor ${agoText(age)}`);
+      else if (age != null) info.push(age < 60 ? 'gemeldet gerade eben' : `gemeldet vor ${agoText(age)}`);
       // w = keep an eye on frost (outside, water tank), not in the fridge
       const flag = quiet ? 'Kein Empfang' : !s.w ? '' : t <= 0 ? 'Frost' : t <= 4 ? 'Frostgefahr' : '';
       let b = list.children[i];
@@ -2563,7 +2563,7 @@
   const wPicks = (list, unnamed) => `<div class="picks">${list.map((c) => {
     const on = wiz.pick.includes(c.mac);
     const n = sigBars(c.rssi);
-    return `<button class="pick" role="checkbox" aria-checked="${on}" data-a="pick" data-id="${esc(c.mac)}"><span class="box">${on ? wSvg('ok') : ''}</span><span class="tx"><b>${esc(c.name || unnamed)}</b><small>${num(c.t) != null ? `jetzt ${de1(num(c.t)).replace('-', '−')}${NB}°C · ` : ''}Signal ${sigText(c.rssi)}${c.name ? '' : ' · ' + esc(c.mac.slice(-5))}${c.sync ? ' · Taste gedrückt' : ''}${c.paired ? ' · schon gekoppelt' : ''}</small></span><span class="bars" aria-hidden="true">${[5, 8, 11, 14].map((h, k) => `<i class="${k < n ? 'on' : ''}" style="height:${h}px"></i>`).join('')}</span></button>`;
+    return `<button class="pick" role="checkbox" aria-checked="${on}" data-a="pick" data-id="${esc(c.mac)}"><span class="box">${on ? wSvg('ok') : ''}</span><span class="tx"><b>${esc(c.name || unnamed)}</b><small>${num(c.t) != null ? `jetzt ${de1(num(c.t)).replace('-', '−')}${NB}°C · ` : ''}Signal ${sigText(c.rssi)}${c.name ? '' : ' · ' + esc(c.mac.slice(-5))}${c.sync ? ' · Taste gedrückt' : ''}${c.paired ? ' · schon hinzugefügt' : ''}</small></span><span class="bars" aria-hidden="true">${[5, 8, 11, 14].map((h, k) => `<i class="${k < n ? 'on' : ''}" style="height:${h}px"></i>`).join('')}</span></button>`;
   }).join('')}</div>`;
   const wPickBtn = (one) => {
     const n = wiz.pick.length;
@@ -2710,12 +2710,12 @@
       if (wiz.sub === 'found') {
         const room = wTempRoom();
         const others = 5 - room;
-        const say = !room ? 'Es sind schon fünf Sensoren gekoppelt. Entferne zuerst einen.' : others ? `${others === 1 ? 'Ein Sensor ist' : others + ' Sensoren sind'} schon gekoppelt. Du kannst noch ${room === 1 ? 'einen' : room} dazunehmen.` : 'Wähle deine aus, höchstens fünf.';
+        const say = !room ? 'Es sind schon fünf Sensoren hinzugefügt. Entferne zuerst einen.' : others ? `${others === 1 ? 'Ein Sensor ist' : others + ' Sensoren sind'} schon hinzugefügt. Du kannst noch ${room === 1 ? 'einen' : room} dazunehmen.` : 'Wähle deine aus, höchstens fünf.';
         return wPage(wHead('temp', 1), wTitle('temp', F.length === 1 ? 'Ein Sensor gefunden' : `${F.length} Sensoren gefunden`, say) + wPicks(F, 'SwitchBot') +
           '<p class="hint">Unsicher, welcher welcher ist? Nimm einen Sensor kurz in die Hand und such noch einmal: Seine Temperatur steigt.</p>',
           wFoot(wBtn('take', wiz.busy ? 'Wird gespeichert …' : wiz.pick.length ? `${wiz.pick.length === 1 ? 'Sensor' : wiz.pick.length + ' Sensoren'} übernehmen` : 'Bitte auswählen', 1, !wiz.pick.length || wiz.busy), wBtn('search', 'Erneut suchen', 0, wiz.busy)));
       }
-      if (!L.length) return wPage(wHead('temp'), wTitle('temp', 'Keine Sensoren gekoppelt', 'Du kannst sie jederzeit über den Reiter Temperatur nachholen.'), wFoot(wBtn('search', 'Sensoren suchen', 1, wiz.busy), wBtn('next', 'Weiter')));
+      if (!L.length) return wPage(wHead('temp'), wTitle('temp', 'Keine Sensoren hinzugefügt', 'Du kannst sie jederzeit über den Reiter Temperatur nachholen.'), wFoot(wBtn('search', 'Sensoren suchen', 1, wiz.busy), wBtn('next', 'Weiter')));
       const rows = L.map((x, i) => {
         const t = num(x.t);
         const w = wiz.tw[x.mac] != null ? wiz.tw[x.mac] : !!x.w;
