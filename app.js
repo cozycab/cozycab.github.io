@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.12.0';
+  const APP_VERSION = '1.12.1';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -375,6 +375,7 @@
     $('view-temp').append($('t-card'), $('t-chartcard'));
     $('t-card').hidden = $('t-chartcard').hidden = !temp;
     tickClock();
+    if (wide && batt && box.state) requestAnimationFrame(() => renderBat());
     showViews();
     keepAwake();
   }
@@ -390,8 +391,11 @@
     moreMoved.forEach(([n, mark]) => { mark.replaceWith(n); });
     moreMoved = [];
   }
+  var moreKind = '';
   function openMore(kind) {
     moreBack();
+    moreKind = kind;
+    $('more-chips').hidden = true;
     const m = MORE[kind];
     $('more-h').textContent = kind === 'temp' && box.state && box.state.temps && box.state.temps[tempSel] ? box.state.temps[tempSel].n : m.title;
     m.ids.forEach((id) => {
@@ -835,7 +839,14 @@
     }
     const n = vals.length - 1;
     const step = h.room_step || 1800;
-    const W = 300, H = isWide() ? 150 : 124, L = 30, R = 6, T = 8, B = 22;
+    let H = 124;
+    if (isWide()) {
+      // as high as the battery card beside it (measured on that card, so the chart cannot grow its own row)
+      const card = host.closest('.card'), cr = card.getBoundingClientRect(), hr = host.getBoundingClientRect();
+      const free = $('b-card').getBoundingClientRect().height - (hr.top - cr.top) - 16 - 30;
+      if (hr.width > 0 && free > 0) H = Math.max(124, Math.min(320, Math.round((300 * free) / hr.width)));
+    }
+    const W = 300, L = 30, R = 6, T = 8, B = 22;
     const xs = (i) => L + ((W - L - R) * i) / n;
     const ys = (v) => T + (H - T - B) * (1 - v / 100);
     let g = '';
@@ -917,13 +928,24 @@
       b.setAttribute('aria-pressed', i === tempSel);
       b.classList.toggle('quiet', quiet);
       // tablet tile: one line only
-      const tl = quiet ? (age == null ? 'kein Empfang' : `zuletzt vor ${agoText(age)}`) : [num(s.rh) != null ? `${Math.round(s.rh)}${NB}% Feuchte` : '', bat != null && bat <= TEMP_LOW_BAT ? `<span class="lowb">Akku ${bat}${NB}%</span>` : ''].filter(Boolean).join(' · ');
-      b.innerHTML = `<span class="tx"><b><span>${esc(s.n)}</span>${flag ? `<span class="flag">${flag}</span>` : ''}</b><small>${sub.join(' · ')}</small>${info.length ? `<small>${info.join(' · ')}</small>` : ''}<small class="tl">${tl}</small></span><span class="tv${flag && !quiet ? ' cold' : ''}">${t == null ? '–' : de1(t).replace('-', '−')}<small>°C</small></span><i class="dot" aria-hidden="true"></i>`;
+      const tl = quiet ? (age == null ? 'noch nie gehört' : `vor ${agoText(age)}`) : [num(s.rh) != null ? `<span>${Math.round(s.rh)}${NB}% Feuchte</span>` : '', bat != null && bat <= TEMP_LOW_BAT ? `<span class="lowb">Akku ${bat}${NB}%</span>` : ''].join('');
+      b.innerHTML = `<span class="tx"><b><span>${esc(s.n)}</span>${flag ? `<span class="flag">${flag}</span>` : ''}</b><small>${sub.join(' · ')}</small>${info.length ? `<small>${info.join(' · ')}</small>` : ''}<small class="tl">${tl}</small></span><span class="tf">${flag ? `<span class="flag">${flag}</span>` : ''}</span><span class="tv${flag && !quiet ? ' cold' : ''}">${t == null ? '–' : de1(t).replace('-', '−')}<small>°C</small></span><i class="dot" aria-hidden="true"></i>`;
     });
     const s = L[tempSel];
     $('t-title').textContent = `${s.n} · 24${NB}Std.`;
     $('t-now').textContent = num(s.t) == null ? '' : de1(num(s.t)).replace('-', '−') + ' °C';
     tempChart($('t-chart'), H[tempSel], s.n);
+    // tablet details sheet: switch between the sensors without closing it
+    if ($('dlg-more').open && moreKind === 'temp') {
+      $('more-h').textContent = 'Temperaturverlauf';
+      const chips = $('more-chips');
+      chips.hidden = false;
+      chips.replaceChildren(...L.map((x, i) => {
+        const c = el('button', { class: 'chip', type: 'button', 'aria-pressed': String(i === tempSel) }, x.n);
+        c.addEventListener('click', () => { tempSel = i; tempMac = x.mac; renderTemp(); });
+        return c;
+      }));
+    }
   }
   function tempChart(host, raw, name) {
     const vals = (raw || []).map(num);
