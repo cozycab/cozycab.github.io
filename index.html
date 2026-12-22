@@ -176,6 +176,9 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .tab{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:56px;border:0;background:transparent;color:var(--dim);
   font-weight:600;font-size:12.5px;cursor:pointer;border-radius:12px}
 .tab svg{width:24px;height:24px}
+/* one row: 3 tabs with battery or temperatures, 4 with both */
+.batt .tabs,.temp .tabs{grid-template-columns:repeat(3,1fr)}
+.batt.temp .tabs{grid-template-columns:repeat(4,1fr)}
 .tab[aria-current="page"]{color:var(--ember-text)}
 .tab[aria-current="page"]::before{content:"";position:absolute;top:0;width:36px;height:3px;border-radius:0 0 3px 3px;background:var(--ember)}
 .tab .badge{position:absolute;top:8px;left:calc(50% + 8px);width:10px;height:10px;border-radius:50%;background:var(--bad);border:2px solid var(--card);display:none}
