@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.12.1';
+  const APP_VERSION = '1.12.2';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -645,10 +645,11 @@
     const flag = unpaired ? '<span class="flag">nicht gekoppelt</span>' : lv === 'crit' ? '<span class="flag crit">fast leer</span>' : lv === 'low' ? '<span class="flag low">wird knapp</span>' : lv === 'none' ? '<span class="flag">kein Signal</span>' : '';
     const txtCol = lv === 'crit' ? 'var(--bad-text)' : lv === 'low' ? 'var(--warn-text)' : lv === 'none' ? 'var(--faint)' : 'var(--fg)';
     name = esc(name);
-    const aria = pct == null ? `Flasche ${name}: kein Messwert` : `Flasche ${name}: ${r} Prozent, ca. ${kg} Kilo`;
-    return `<div class="bottle" role="group" aria-label="${aria}">${svg}
+    const aria = (pct == null ? `Flasche ${name}: kein Messwert` : `Flasche ${name}: ${r} Prozent, ca. ${kg} Kilo`) + (inUse ? ', in Benutzung' : '');
+    // the bottle in use gets a frame instead of an extra line, so switching does not move anything
+    return `<div class="bottle${inUse ? ' inuse' : ''}" role="group" aria-label="${aria}">${svg}
       <div><div class="pct" style="color:${txtCol}">${pct == null ? '–' : r}<small>&nbsp;%</small></div>
-      <div class="bname">${name}</div>${inUse ? '<span class="flag use">in Benutzung</span>' : ''}<div class="kg">${unpaired ? 'kein Sensor zugeordnet' : pct == null ? 'Füllstand unbekannt' : `ca.&nbsp;${kg}&nbsp;kg von&nbsp;${bottleKg()}`}</div>${flag}</div></div>`;
+      <div class="bname">${name}</div><div class="kg">${unpaired ? 'kein Sensor zugeordnet' : pct == null ? 'Füllstand unbekannt' : `ca.&nbsp;${kg}&nbsp;kg von&nbsp;${bottleKg()}`}</div>${flag}</div></div>`;
   }
 
   function renderGas() {
