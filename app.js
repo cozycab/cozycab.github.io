@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.10.1';
+  const APP_VERSION = '1.11.0';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -826,12 +826,17 @@
 
   // ---------- temperature sensors ----------
   let tempSel = -1; // -1 = not chosen yet: start with the first sensor that watches for frost, usually outside
+  let tempMac = null;
   const deg = (v) => (Math.abs(v) < 0.5 ? 0 : Math.round(v)).toLocaleString('de-DE').replace('-', '−');
   function renderTemp() {
     if (!hasTemp()) return;
     const L = box.state.temps;
     const H = (box.hist && box.hist.temps) || [];
-    if (tempSel < 0 || tempSel >= L.length) tempSel = Math.max(0, L.findIndex((s) => s.w));
+    // the choice follows the sensor, not its place in the list
+    const at = L.findIndex((s) => s.mac && s.mac === tempMac);
+    if (at >= 0) tempSel = at;
+    if (tempSel < 0 || tempSel >= L.length || (tempMac && at < 0)) tempSel = Math.max(0, L.findIndex((s) => s.w));
+    tempMac = L[tempSel].mac;
     $('banners-t').replaceChildren(...(isWide() ? [] : banners(false, true, false)));
     $('t-count').textContent = L.length === 1 ? '1 Sensor' : L.length + ' Sensoren';
     const list = $('t-list');
@@ -849,6 +854,7 @@
         b = el('button', { class: 'trow', type: 'button' });
         b.addEventListener('click', () => {
           tempSel = i;
+          tempMac = box.state.temps[i] && box.state.temps[i].mac;
           renderTemp();
         });
         list.append(b);
@@ -860,16 +866,6 @@
     $('t-title').textContent = `${s.n} · 24${NB}Std.`;
     $('t-now').textContent = num(s.t) == null ? '' : de1(num(s.t)).replace('-', '−') + ' °C';
     tempChart($('t-chart'), H[tempSel], s.n);
-  }
-  function openTempNames() {
-    $('temp-names').replaceChildren(
-      ...box.state.temps.map((s, i) => {
-        const d = el('div', { class: 'field' });
-        d.append(el('label', { for: 'tn' + i }, `Sensor ${i + 1} · jetzt ${de1(num(s.t)).replace('-', '−')} °C`), el('input', { id: 'tn' + i, maxlength: 16, value: s.n }));
-        return d;
-      }),
-    );
-    $('dlg-temp').showModal();
   }
   function tempChart(host, raw, name) {
     const vals = (raw || []).map(num);
@@ -1521,11 +1517,11 @@
     // demo: five sensors; "Innen" and "Schlafplatz" follow the room temperature of the heating
     setTemps() {
       this.s.temps = [
-        { n: 'Innen', t: 14.2, rh: 48 },
-        { n: 'Schlafplatz', t: 12.9, rh: 55 },
-        { n: 'Außen', t: -2.4, rh: 81, w: 1 },
-        { n: 'Kühlschrank', t: 5.1, rh: 62 },
-        { n: 'Wassertank', t: 3.2, rh: 70, w: 1 },
+        { mac: 'DE:64:44:06:49:01', n: 'Innen', t: 14.2, rh: 48, w: 0, b: 100 },
+        { mac: 'DE:64:44:06:49:02', n: 'Schlafplatz', t: 12.9, rh: 55, w: 0, b: 96 },
+        { mac: 'DE:64:44:06:49:03', n: 'Außen', t: -2.4, rh: 81, w: 1, b: 88 },
+        { mac: 'DE:64:44:06:49:04', n: 'Kühlschrank', t: 5.1, rh: 62, w: 0, b: 91 },
+        { mac: 'DE:64:44:06:49:05', n: 'Wassertank', t: 3.2, rh: 70, w: 1, b: 79 },
       ];
       const wave = (f) => Array.from({ length: 48 }, (_, i) => +f(i).toFixed(1));
       this.hist.temps = [
@@ -1536,10 +1532,6 @@
         wave((i) => 6.2 - 4 * Math.sin((Math.PI * Math.min(i, 40)) / 80) + (i > 40 ? (i - 40) * 0.13 : 0)),
       ];
       this.hist.temps.forEach((h, i) => (h[47] = this.s.temps[i].t));
-    }
-    setTempNames(names) {
-      this.s.temps.forEach((s, i) => (s.n = names[i] || s.n));
-      this.emit();
     }
     // demo: examples for the battery view; [soc, A, °C, cells in mV] per battery, null = does not answer
     setBat(i) {
@@ -1570,8 +1562,11 @@
       this.runPlan();
       this.s.ts = Math.floor(Date.now() / 1000);
       this.hist.room[this.hist.room.length - 1] = t.room;
-      if (this.s.temps)
-        [t.room, +(t.room - 1.3).toFixed(1)].forEach((v, i) => (this.s.temps[i].t = this.hist.temps[i][47] = v));
+      // the two inside sensors of the demo follow the heating
+      (this.s.temps || []).forEach((x, i) => {
+        const k = ['DE:64:44:06:49:01', 'DE:64:44:06:49:02'].indexOf(x.mac);
+        if (k >= 0) x.t = this.hist.temps[i][47] = k ? +(t.room - 1.3).toFixed(1) : t.room;
+      });
       this.hist.ts = this.s.ts;
       this.emit();
     }
@@ -1671,7 +1666,7 @@
       clearInterval(this.scanIv);
       clearTimeout(this.upIv);
       const none = { mac: null, k: null, chk: null, level: null, temp: null, batt: null, q: null };
-      Object.assign(this.s, { gas_a: none, gas_b: Object.assign({}, none), bat: undefined, bat_mac: [null, null], pair: 0, temps: undefined });
+      Object.assign(this.s, { gas_a: none, gas_b: Object.assign({}, none), bat: undefined, bat_mac: [null, null], pair: 0, temps: [] });
       Object.assign(this.s.cfg, { ga: '', gb: '', act: 0, kg: 0, no: 0 });
       Object.assign(this.hist, { gas_a: [], gas_b: [], bat: undefined });
       this.cut = null;
@@ -1682,6 +1677,8 @@
     pair(cmd) {
       const p = cmd.pair;
       if (p.scan) this.what = p.what;
+      if (p.temps) return this.pairTemps(cmd);
+      if (this.what === 'temp' && (p.scan || p.stop)) return this.scanTemps(cmd);
       const bat = this.what === 'bat' || 'ba' in p;
       const near = bat ? [
         { mac: '64:33:DB:00:00:01', name: 'A1002021010001', rssi: -61 },
@@ -1740,6 +1737,64 @@
           }, 3000);
         });
       }
+      this.s.cmd_seq = cmd.seq;
+      this.emit();
+    }
+    // demo: three SwitchBot sensors nearby, a fourth one belongs to the neighbours
+    scanTemps(cmd) {
+      const near = [
+        { mac: 'DE:64:44:06:49:6D', t: 13.8, rh: 51, rssi: -52 },
+        { mac: 'DE:64:44:06:51:A2', t: -1.9, rh: 83, rssi: -66 },
+        { mac: 'DE:64:44:06:53:17', t: 4.9, rh: 64, rssi: -71 },
+        { mac: 'C1:7F:02:33:8E:40', t: 21.5, rh: 40, rssi: -89 },
+      ];
+      this.nearT = near;
+      const mine = (m) => (this.s.temps || []).some((x) => x.mac === m);
+      const report = (done) => {
+        // one after the other: a new sensor every 7 s, as if someone pulled the battery tabs
+        const every = this.slowT ? 7000 : 2000;
+        const n = done ? near.length : Math.min(near.length, 1 + Math.floor((Date.now() - this.scanAt) / every));
+        const list = near.slice(0, n).map((c) => ({ mac: c.mac, name: 'SwitchBot ' + c.mac.slice(-5), rssi: c.rssi, max: c.rssi + 3, seen: 4, age: 1, slot: null, t: c.t, rh: c.rh, paired: mine(c.mac) ? 1 : undefined }));
+        this.h.scan({ src: 'switchbot', left: done ? 0 : this.s.pair, done: done ? 1 : 0, list });
+      };
+      const end = () => {
+        clearInterval(this.scanIv);
+        this.s.pair = 0;
+        report(true);
+        this.emit();
+      };
+      if (cmd.pair.scan) {
+        clearInterval(this.scanIv);
+        this.scanAt = Date.now();
+        this.slowT = cmd.pair.scan > 120;
+        this.s.pair = this.slowT ? 40 : 16;
+        this.scanIv = setInterval(() => {
+          this.s.pair = Math.max(0, this.s.pair - 2);
+          if (this.s.pair === 0) end();
+          else report(false);
+        }, 2000);
+      } else if (this.s.pair) end();
+      this.s.cmd_seq = cmd.seq;
+      this.emit();
+    }
+    pairTemps(cmd) {
+      const old = this.s.temps || [];
+      const oldH = this.hist.temps || [];
+      const fresh = [];
+      this.s.temps = cmd.pair.temps.slice(0, 5).map((e) => {
+        const i = old.findIndex((x) => x.mac === e.mac);
+        if (i < 0) fresh.push(e.mac);
+        return Object.assign({}, i >= 0 ? old[i] : { t: null, rh: null, b: null }, { mac: e.mac, n: e.n || '', w: e.w ? 1 : 0 });
+      });
+      this.hist.temps = this.s.temps.map((x) => oldH[old.findIndex((o) => o.mac === x.mac)] || []);
+      // a new sensor sends its first values within seconds
+      if (fresh.length) setTimeout(() => {
+        (this.s.temps || []).forEach((x) => {
+          const c = (this.nearT || []).find((n) => n.mac === x.mac);
+          if (c && x.t == null) Object.assign(x, { t: c.t, rh: c.rh, b: 100 });
+        });
+        this.emit();
+      }, 2500);
       this.s.cmd_seq = cmd.seq;
       this.emit();
     }
@@ -2018,12 +2073,7 @@
   document.querySelectorAll('#energy button').forEach((b) => b.addEventListener('click', () => change((s) => ((s.energy = b.dataset.v), (s.energySet = true)))));
 
   $('b-duo').addEventListener('click', () => $('dlg-batt').showModal());
-  $('t-edit').addEventListener('click', openTempNames);
-  $('temp-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    if (link instanceof DemoLink) link.setTempNames([...$('temp-names').querySelectorAll('input')].map((x) => x.value.trim()));
-    $('dlg-temp').close();
-  });
+  $('t-edit').addEventListener('click', () => wizOpen('temp'));
   $('btn-demo').addEventListener('click', startDemo);
   $('btn-scan').addEventListener('click', openScanner);
   // a box that is already set up stays stored while the demo runs
@@ -2426,6 +2476,8 @@
   const NO_GAS = 1;
   const NO_BAT = 2;
   const canBat = () => Array.isArray(box.state && box.state.bat_mac); // firmware A-0.11.0+
+  const canTemp = () => Array.isArray(box.state && box.state.temps); // firmware A-0.13.0+
+  const tempList = () => (canTemp() ? box.state.temps : []);
   const batMacs = () => (canBat() ? box.state.bat_mac : [null, null]);
   const boxNo = () => num(boxCfg().no) || 0;
   const gasTodo = () => canBat() && canPair() && gasUnpaired().every(Boolean) && !(boxNo() & NO_GAS);
@@ -2460,13 +2512,15 @@
     back: '<path d="m14.5 5 1.5 1.5L10.5 12l5.5 5.5-1.5 1.5-7-7z"/>',
     gas: '<path d="M9 2h6v2.2c2.4.8 4 3 4 5.6V19a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V9.800c0-2.600 1.600-4.800 4-5.600V2zm-1 9v8a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-8H8z"/>',
     bat: '<path d="M9 2h6v2h1.500A1.500 1.500 0 0 1 18 5.500v15a1.500 1.500 0 0 1-1.500 1.500h-9A1.500 1.500 0 0 1 6 20.500v-15A1.500 1.500 0 0 1 7.500 4H9V2zm3.800 5.500-4.100 6.100h2.700l-.7 4.900 4.500-6.600h-2.800l.4-4.400z"/>',
+    temp: '<path d="M10 4a2 2 0 1 1 4 0v9.300a4.500 4.500 0 1 1-4 0V4zm2 10.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5zM11 8h2v7h-2z"/>',
     link: '<path d="M12 18.500a1.800 1.800 0 1 0 0 3.600 1.800 1.800 0 0 0 0-3.600zM5.600 14.300l1.700 1.700a6.700 6.700 0 0 1 9.400 0l1.700-1.700a9.100 9.100 0 0 0-12.800 0zM2 10.700l1.700 1.700a11.800 11.800 0 0 1 16.600 0l1.700-1.700a14.200 14.200 0 0 0-20 0z" transform="translate(0 -3)"/>',
   };
   const wSvg = (k) => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${WIZ_IC[k]}</svg>`;
-  const wStep = { conn: 1, gas: 2, bat: 3 };
+  const wStep = { conn: 1, gas: 2, bat: 3, temp: 4 };
+  const wSteps = () => (canTemp() ? 4 : 3);
   const wHead = (v, skip) => `<header class="wz-top pad-x">
       <button class="icon-btn" data-a="back" aria-label="Zurück">${wSvg('back')}</button>
-      <div class="wz-prog" role="img" aria-label="Schritt ${wStep[v]} von 3">${[1, 2, 3].map((i) => `<i class="${i <= wStep[v] ? 'on' : ''}"></i>`).join('')}</div>
+      <div class="wz-prog" role="img" aria-label="Schritt ${wStep[v]} von ${wSteps()}">${[1, 2, 3, 4].slice(0, wSteps()).map((i) => `<i class="${i <= wStep[v] ? 'on' : ''}"></i>`).join('')}</div>
       ${skip ? '<button class="linkbtn" data-a="skip">Später</button>' : '<span></span>'}
     </header>`;
   const wTitle = (icon, h, p) => `<div class="wz-title">${icon ? `<span class="wz-ico">${wSvg(icon)}</span>` : ''}<h2 tabindex="-1">${h}</h2><p>${p}</p></div>`;
@@ -2485,7 +2539,8 @@
   };
   const wPack = (p) => wShape(p, '<rect x="22" y="4" width="16" height="8" rx="2" style="fill:var(--faint)"/>', 7);
   const wBottle = (p) => wShape(p, '<path d="M21 11V4h18v7" fill="none" style="stroke:var(--faint)" stroke-width="3"/>', 14);
-  const wList = () => (box.scan && wiz.since && box.scan.at >= wiz.since && box.scan.src === (wiz.view === 'bat' ? 'moll' : 'levelcontrol') ? box.scan.list : []);
+  const wSrc = () => ({ bat: 'moll', temp: 'switchbot' })[wiz.view] || 'levelcontrol';
+  const wList = () => (box.scan && wiz.since && box.scan.at >= wiz.since && box.scan.src === wSrc() ? box.scan.list : []);
   // what is offered for choice: weak signals only if there is nothing better
   const wOffer = () => {
     const l = wList();
@@ -2495,7 +2550,7 @@
   const wPicks = (list, unnamed) => `<div class="picks">${list.map((c) => {
     const on = wiz.pick.includes(c.mac);
     const n = sigBars(c.rssi);
-    return `<button class="pick" role="checkbox" aria-checked="${on}" data-a="pick" data-id="${esc(c.mac)}"><span class="box">${on ? wSvg('ok') : ''}</span><span class="tx"><b>${esc(c.name || unnamed)}</b><small>Signal ${sigText(c.rssi)}${c.name ? '' : ' · ' + esc(c.mac.slice(-5))}${c.sync ? ' · Taste gedrückt' : ''}</small></span><span class="bars" aria-hidden="true">${[5, 8, 11, 14].map((h, k) => `<i class="${k < n ? 'on' : ''}" style="height:${h}px"></i>`).join('')}</span></button>`;
+    return `<button class="pick" role="checkbox" aria-checked="${on}" data-a="pick" data-id="${esc(c.mac)}"><span class="box">${on ? wSvg('ok') : ''}</span><span class="tx"><b>${esc(c.name || unnamed)}</b><small>${num(c.t) != null ? `jetzt ${de1(num(c.t)).replace('-', '−')}${NB}°C · ` : ''}Signal ${sigText(c.rssi)}${c.name ? '' : ' · ' + esc(c.mac.slice(-5))}${c.sync ? ' · Taste gedrückt' : ''}${c.paired ? ' · schon gekoppelt' : ''}</small></span><span class="bars" aria-hidden="true">${[5, 8, 11, 14].map((h, k) => `<i class="${k < n ? 'on' : ''}" style="height:${h}px"></i>`).join('')}</span></button>`;
   }).join('')}</div>`;
   const wPickBtn = (one) => {
     const n = wiz.pick.length;
@@ -2526,12 +2581,13 @@
     welcome: () => wPage('', `<div class="wz-hello">
         <svg viewBox="0 0 512 512" width="72" height="72" aria-hidden="true"><use href="#appicon"/></svg>
         <h2 tabindex="-1">Hallo, ${esc(displayName())}!</h2>
-        <p>Dein Handy kennt jetzt deine Box. Noch drei kurze Schritte, dann ist alles startklar.</p>
+        <p>Dein Handy kennt jetzt deine Box. Noch ${canTemp() ? 'vier' : 'drei'} kurze Schritte, dann ist alles startklar.</p>
       </div>
       <ul class="plan">
         <li><span class="wz-ico">${wSvg('link')}</span><span><b>Verbindung</b>WLAN, Box und Heizung prüfen</span></li>
         <li><span class="wz-ico">${wSvg('gas')}</span><span><b>Gas</b>Sensoren an den Flaschen finden</span></li>
         <li><span class="wz-ico">${wSvg('bat')}</span><span><b>Batterie</b>nur mit MOLL-Lithium-Batterie</span></li>
+        ${canTemp() ? `<li><span class="wz-ico">${wSvg('temp')}</span><span><b>Temperatur</b>nur mit SwitchBot-Sensoren</span></li>` : ''}
       </ul>`, wFoot(wBtn('start', 'Los geht’s', 1), wBtn('later', 'Später einrichten'))),
 
     conn: () => {
@@ -2613,6 +2669,52 @@
         '<button class="linkbtn mid" data-a="again">Andere Batterie suchen</button>', wFoot(wBtn('next', got ? 'Passt, weiter' : 'Weiter, ohne zu warten', got || fail)));
     },
 
+    temp: () => {
+      const L = tempList();
+      if (wiz.sub === 'ask') return wPage(wHead('temp', 1), wTitle('temp', L.length ? 'Weitere Sensoren suchen?' : 'Hast du Temperatursensoren?', 'Die Box liest bis zu fünf SwitchBot-Sensoren (Innen/Außen) und warnt dich vor Frost, zum Beispiel am Wassertank.') +
+        '<div class="card"><p class="label">Neue Sensoren</p><p class="muted" style="margin:0">Schalte sie <b>nacheinander</b> ein: Batterielasche ziehen, kurz warten, dann der nächste. So weißt du bei jedem, welcher es ist, und gibst ihm gleich seinen Namen.</p></div>',
+        wFoot(wBtn('live', 'Sensoren nacheinander einschalten', 1, wiz.busy), wBtn('search', 'Sie sind schon eingeschaltet', 0, wiz.busy), L.length ? wBtn('keep', 'Alles lassen, wie es ist') : wBtn('skip', 'Ich habe keine')));
+      if (wiz.sub === 'live') {
+        const room = 5 - L.length;
+        const got = wiz.order.filter((m) => !L.some((x) => x.mac === m));
+        const over = box.scan && box.scan.done && box.scan.at >= wiz.since;
+        const head = !got.length ? (over ? 'Kein neuer Sensor aufgetaucht' : 'Zieh jetzt die Lasche am ersten Sensor') : got.length >= room ? 'Das sind alle, die noch passen' : over ? 'Suche beendet' : 'Gefunden! Jetzt der nächste';
+        const cards = got.map((m, k) => {
+          const c = wList().find((x) => x.mac === m) || {};
+          const on = wiz.pick.includes(m);
+          return `<div class="card tsens${on ? '' : ' off'}"><p class="tnow">${k + 1}. Sensor · ${num(c.t) != null ? `jetzt ${de1(num(c.t)).replace('-', '−')}${NB}°C · ` : ''}${wiz.early.includes(m) ? 'war schon an' : 'gerade eingeschaltet'}</p>
+            <div class="field"><label for="wz-nl${k}">Name</label><input id="wz-nl${k}" data-n="l${m}" maxlength="15" placeholder="zum Beispiel Außen" value="${esc(wiz.names['l' + m] || '')}" autocomplete="off" enterkeyhint="done"></div>
+            <div class="trow2"><button class="sw" type="button" role="switch" aria-checked="${on}" aria-labelledby="wz-lt${k}" data-a="pick" data-id="${esc(m)}"><span class="switch" aria-hidden="true"></span></button><span id="wz-lt${k}">Übernehmen</span></div></div>`;
+        }).join('');
+        return wPage(wHead('temp', 1), (got.length ? '' : wRadar('temp')) + wTitle('', head, got.length < room && !over ? 'Lass die App offen. Jeder neue Sensor erscheint hier nach ein paar Sekunden, als nächster in der Liste.' : over && got.length < room ? 'Weitere Sensoren? Dann such einfach noch einmal.' : '') + cards +
+          (over && got.length < room ? wBtn('live', 'Weiter suchen', 0, wiz.busy) : ''),
+          wFoot(wBtn('livetake', wiz.busy ? 'Wird gespeichert …' : wiz.pick.length ? 'Fertig, übernehmen' : 'Abbrechen', !!wiz.pick.length, wiz.busy)));
+      }
+      if (wiz.sub === 'run') return wPage(wHead('temp', 1), wRadar('temp') + wTitle('', 'Suche läuft …', 'Das dauert etwa eine halbe Minute. Lass die App so lange offen.'), wFoot(wBtn('stop', 'Abbrechen')));
+      const F = wOffer();
+      if (wiz.sub === 'found' && !F.length) return wPage(wHead('temp', 1), wTitle('temp', 'Keine Sensoren gefunden', 'Das lässt sich fast immer schnell lösen.') +
+        wHelp(['Ist die Batterielasche gezogen, und blinkt die LED, wenn du kurz auf den Knopf drückst?', 'Liegt der Sensor näher als 10 m an der Box, und nicht hinter Metall?', 'Andere Modelle als SwitchBot Innen/Außen kann die Box noch nicht lesen.']), wFoot(wBtn('search', 'Erneut suchen', 1), wBtn('skip', 'Später einrichten')));
+      if (wiz.sub === 'found') {
+        const room = wTempRoom();
+        const others = 5 - room;
+        const say = !room ? 'Es sind schon fünf Sensoren gekoppelt. Entferne zuerst einen.' : others ? `${others === 1 ? 'Ein Sensor ist' : others + ' Sensoren sind'} schon gekoppelt. Du kannst noch ${room === 1 ? 'einen' : room} dazunehmen.` : 'Wähle deine aus, höchstens fünf.';
+        return wPage(wHead('temp', 1), wTitle('temp', F.length === 1 ? 'Ein Sensor gefunden' : `${F.length} Sensoren gefunden`, say) + wPicks(F, 'SwitchBot') +
+          '<p class="hint">Unsicher, welcher welcher ist? Nimm einen Sensor kurz in die Hand und such noch einmal: Seine Temperatur steigt.</p>',
+          wFoot(wBtn('take', wiz.busy ? 'Wird gespeichert …' : wiz.pick.length ? `${wiz.pick.length === 1 ? 'Sensor' : wiz.pick.length + ' Sensoren'} übernehmen` : 'Bitte auswählen', 1, !wiz.pick.length || wiz.busy), wBtn('search', 'Erneut suchen', 0, wiz.busy)));
+      }
+      if (!L.length) return wPage(wHead('temp'), wTitle('temp', 'Keine Sensoren gekoppelt', 'Du kannst sie jederzeit über den Reiter Temperatur nachholen.'), wFoot(wBtn('search', 'Sensoren suchen', 1, wiz.busy), wBtn('next', 'Weiter')));
+      const rows = L.map((x, i) => {
+        const t = num(x.t);
+        const w = wiz.tw[x.mac] != null ? wiz.tw[x.mac] : !!x.w;
+        const sub = t == null ? (Date.now() - wiz.at > 60000 ? 'meldet sich noch nicht' : 'wird gelesen …') : `jetzt ${de1(t).replace('-', '−')}${NB}°C${num(x.rh) != null ? ` · ${Math.round(x.rh)}${NB}% Feuchte` : ''}`;
+        return `<div class="card tsens"><p class="tnow">${sub}</p><div class="field"><label for="wz-nt${i}">Name</label><input id="wz-nt${i}" data-n="t${i}" maxlength="15" placeholder="Sensor ${i + 1}" value="${esc(wiz.names['t' + i] != null ? wiz.names['t' + i] : x.n)}" autocomplete="off" enterkeyhint="done"></div>
+          <div class="trow2"><button class="sw" type="button" role="switch" aria-checked="${w}" aria-labelledby="wz-fw${i}" data-a="tw" data-id="${esc(x.mac)}"><span class="switch" aria-hidden="true"></span></button><span id="wz-fw${i}">Vor Frost warnen</span><button class="linkbtn" data-a="trm" data-id="${esc(x.mac)}"${wiz.busy ? ' disabled' : ''}>Entfernen</button></div></div>`;
+      }).join('');
+      return wPage(wHead('temp'), wTitle('', L.length === 1 ? 'Dein Sensor' : 'Deine Sensoren', 'Gib ihnen Namen nach dem Platz. Frostwarnung lohnt sich draußen und am Wassertank.') + rows +
+        (L.length < 5 ? '<button class="linkbtn mid" data-a="again">Weitere Sensoren suchen</button>' : ''),
+        wFoot(wBtn('savetemp', wiz.busy ? 'Wird gespeichert …' : 'Passt, weiter', 1, wiz.busy)));
+    },
+
     done: () => {
       const on = boxOnline();
       const heat = on && cpOk();
@@ -2628,19 +2730,36 @@
           ${heat ? wCheck('ok', 'Heizung', 'verbunden') : wCheck('bad', 'Heizung', on ? 'nicht gefunden' : 'Box nicht erreichbar', 'conn')}
           ${gm.every(Boolean) ? wCheck('ok', 'Gas', `${nm[0]} und ${nm[1]}, je ${kg}<br>In Benutzung: ${nm[activeGas() || 0]}`) : gm.some(Boolean) ? wCheck('ok', 'Gas', `${nm[gm[0] ? 0 : 1]}, ${kg}`) : noGas ? wCheck('skip', 'Gas', 'keine Gassensoren') : wCheck('skip', 'Gas', 'noch nicht eingerichtet', canPair() && 'gas')}
           ${bats ? wCheck('ok', 'Batterie', bats > 1 ? 'zwei MOLL-Batterien' : 'eine MOLL-Batterie') : noBat ? wCheck('skip', 'Batterie', 'keine MOLL-Batterie') : wCheck('skip', 'Batterie', canBat() ? 'noch nicht eingerichtet' : 'möglich nach dem nächsten Update der Box', canBat() && 'bat')}
+          ${!canTemp() ? '' : tempList().length ? wCheck('ok', 'Temperatur', tempList().map((x) => esc(x.n || 'Sensor')).join(', ')) : wCheck('skip', 'Temperatur', 'keine Sensoren', 'temp')}
         </ul>
         <p class="hint">Zweites Handy? Dort nur den QR-Code aus dem Heft scannen. Die Einrichtung steckt schon in der Box.</p>`, wFoot(wBtn('later', 'Zur App', 1)));
     },
   };
 
   // ---------- assistant: flow ----------
-  const W_ORDER = ['welcome', 'conn', 'gas', 'bat', 'done'];
-  const wNext = (d) => wGo(W_ORDER[W_ORDER.indexOf(wiz.view) + d]);
+  const wOrder = () => ['welcome', 'conn', 'gas', 'bat', ...(canTemp() ? ['temp'] : []), 'done'];
+  const wNext = (d) => wGo(wOrder()[Math.max(0, wOrder().indexOf(wiz.view) + d)] || 'done');
   function wGo(v) {
     Object.assign(wiz, { view: v, sub: '', err: '', busy: false, slow: false, pick: [], at: Date.now() });
     if (v === 'conn') wiz.sub = 'run';
     if (v === 'gas') pairedMacs().some(Boolean) ? wGasPage() : (wiz.sub = 'ask');
     if (v === 'bat') wiz.sub = batMacs().some(Boolean) ? 'set' : 'ask';
+    if (v === 'temp') wTempPage(tempList().length ? 'set' : 'ask');
+  }
+  // names and frost flags are edited here and sent together with "Passt, weiter"
+  function wTempPage(sub) {
+    Object.assign(wiz, { sub, at: Date.now(), tw: {} });
+    Object.keys(wiz.names).filter((k) => k[0] === 't').forEach((k) => delete wiz.names[k]);
+  }
+  // how many of the found sensors can be chosen: paired ones that were not found keep their place
+  const wTempRoom = () => 5 - tempList().filter((x) => !wList().some((c) => c.mac === x.mac)).length;
+  // the whole list as the box wants it, with what is typed in the assistant
+  function wTempList(drop) {
+    return tempList().filter((x) => x.mac !== drop).map((x) => {
+      const i = tempList().indexOf(x);
+      const n = wiz.names['t' + i];
+      return { mac: x.mac, n: (n != null ? n : x.n || '').trim().slice(0, 15), w: (wiz.tw[x.mac] != null ? wiz.tw[x.mac] : !!x.w) ? 1 : 0 };
+    });
   }
   // the page with names, side and size starts with what the box knows
   function wGasPage() {
@@ -2676,13 +2795,46 @@
     const bat = wiz.view === 'bat';
     Object.assign(wiz, { pick: [], since: Date.now() });
     box.scan = null;
-    if (wSend({ pair: bat ? { scan: 120, what: 'bat' } : { scan: 120 } }, () => (wiz.searchAt = Date.now()))) Object.assign(wiz, { sub: 'run', searchAt: Date.now() });
+    const what = bat ? { scan: 120, what: 'bat' } : wiz.view === 'temp' ? { scan: 60, what: 'temp' } : { scan: 120 };
+    if (wSend({ pair: what }, () => (wiz.searchAt = Date.now()))) Object.assign(wiz, { sub: 'run', searchAt: Date.now() });
   }
   // The search runs longer than needed: stop as soon as the expected two are there, or one and no second one shows up
+  // one after the other: every sensor that shows up is the one that was just switched on
+  function wLive() {
+    const keep = wiz.order || [];
+    Object.assign(wiz, { order: keep, early: wiz.early || [], pick: wiz.pick || [], since: Date.now() });
+    box.scan = null;
+    if (wSend({ pair: { scan: 300, what: 'temp' } }, () => (wiz.searchAt = Date.now()))) Object.assign(wiz, { sub: 'live', searchAt: Date.now(), liveAt: Date.now() });
+  }
+  function wLiveTick() {
+    if (wiz.sub !== 'live') return;
+    const room = 5 - tempList().length;
+    // -85 dBm: a sensor in the hand next to the camper is much stronger, sensors of the neighbours stay out
+    wList().filter((c) => c.rssi >= -85 && !c.paired).forEach((c) => {
+      if (wiz.order.includes(c.mac) || wiz.order.length >= room) return;
+      wiz.order.push(c.mac);
+      wiz.pick.push(c.mac);
+      wiz.toEnd = true; // show the new one
+      // the first list of a search: these were on already
+      if (Date.now() - wiz.liveAt < 8000) wiz.early.push(c.mac);
+    });
+    if (wiz.order.length >= room && box.scan && !box.scan.done) wStop();
+  }
   function wSearchTick() {
+    wLiveTick();
     if (wiz.sub !== 'run' || wiz.view === 'conn' || wiz.busy) return;
     const bat = wiz.view === 'bat';
     const t = (Date.now() - wiz.searchAt) / 1000;
+    // SwitchBot sends every 2 s: after 25 s everything nearby is in the list
+    if (wiz.view === 'temp') {
+      const over = box.scan && box.scan.done && box.scan.at >= wiz.since;
+      if (!over && t < 25) return;
+      if (!over) wStop();
+      const F = wOffer();
+      wiz.pick = [...F.filter((c) => c.paired), ...F.filter((c) => !c.paired && c.rssi >= -75)].slice(0, wTempRoom()).map((c) => c.mac);
+      wiz.sub = 'found';
+      return;
+    }
     const n = wList().filter((c) => c.rssi >= WEAK_RSSI && c.seen >= 2).length;
     const over = box.scan && box.scan.done && box.scan.at >= wiz.since;
     if (!(over || (n >= 2 && t >= (bat ? 8 : 12)) || (n === 1 && t >= (bat ? 25 : 45)) || t >= (bat ? 60 : 90))) return;
@@ -2694,6 +2846,15 @@
     wiz.sub = 'found';
   }
   function wTake() {
+    if (wiz.view === 'temp') {
+      // sensors that were found but not chosen are removed; paired ones that were not found stay
+      const found = wList().map((c) => c.mac);
+      const keep = wTempList().filter((x) => !found.includes(x.mac) || wiz.pick.includes(x.mac));
+      const add = wiz.pick.filter((m) => !keep.some((x) => x.mac === m)).map((mac) => ({ mac, n: '', w: 0 }));
+      const list = [...keep, ...add].slice(0, 5);
+      add.forEach((x) => (x.n = 'Sensor ' + (list.indexOf(x) + 1)));
+      return void wSend({ pair: { temps: list } }, () => wTempPage('set'));
+    }
     const bat = wiz.view === 'bat';
     wList().forEach((c) => c.name && (wiz.devs[c.mac] = c.name));
     const p = wList().map((c) => c.mac).filter((m) => wiz.pick.includes(m)); // strongest first
@@ -2714,7 +2875,7 @@
     wifi: () => wWifi(),
     next: () => wNext(1),
     skip: () => {
-      if (wiz.sub === 'run') wStop();
+      if (wiz.sub === 'run' || wiz.sub === 'live') wStop();
       wNext(1);
     },
     back: () => {
@@ -2723,8 +2884,8 @@
         if (wiz.wifi && !wiz.first && wiz.sub !== 'run') return Object.assign(wiz, { wifi: false });
         return wGo('welcome');
       }
-      if (wiz.sub === 'run') wStop();
-      if (['run', 'found'].includes(wiz.sub)) Object.assign(wiz, { sub: 'ask', err: '', busy: false });
+      if (wiz.sub === 'run' || wiz.sub === 'live') wStop();
+      if (['run', 'found', 'live'].includes(wiz.sub)) Object.assign(wiz, { sub: 'ask', err: '', busy: false });
       else wNext(-1);
     },
     stop: () => {
@@ -2733,7 +2894,23 @@
     },
     search: wSearch,
     again: () => Object.assign(wiz, { sub: 'ask', err: '' }),
-    keep: () => (wiz.view === 'gas' ? wGasPage() : Object.assign(wiz, { sub: 'set', err: '' })),
+    live: () => {
+      if (wiz.sub !== 'live') Object.assign(wiz, { order: [], early: [], pick: [] });
+      wLive();
+    },
+    livetake: () => {
+      if (box.scan && !box.scan.done) wStop();
+      if (!wiz.pick.length) return Object.assign(wiz, { sub: tempList().length ? 'set' : 'ask' });
+      const add = wiz.order.filter((m) => wiz.pick.includes(m)).map((mac, k) => ({ mac, n: (wiz.names['l' + mac] || '').trim().slice(0, 15) || 'Sensor ' + (tempList().length + k + 1), w: 0 }));
+      wSend({ pair: { temps: [...wTempList(), ...add].slice(0, 5) } }, () => wTempPage('set'));
+    },
+    keep: () => (wiz.view === 'gas' ? wGasPage() : wiz.view === 'temp' ? wTempPage('set') : Object.assign(wiz, { sub: 'set', err: '' })),
+    tw: (m) => {
+      const x = tempList().find((s) => s.mac === m);
+      wiz.tw[m] = !(wiz.tw[m] != null ? wiz.tw[m] : x && !!x.w);
+    },
+    trm: (m) => wSend({ pair: { temps: wTempList(m) } }, () => wTempPage('set')),
+    savetemp: () => wSend({ pair: { temps: wTempList() } }, () => wNext(1)),
     // "I do not have that": remember it in the box, so nobody is asked again
     none: () => {
       const bat = wiz.view === 'bat';
@@ -2745,6 +2922,8 @@
     pick: (m) => {
       const i = wiz.pick.indexOf(m);
       if (i >= 0) wiz.pick.splice(i, 1);
+      else if (wiz.view === 'temp' && wiz.sub === 'live') wiz.pick.push(m);
+      else if (wiz.view === 'temp') wiz.pick = wTempRoom() ? [...wiz.pick, m].slice(-wTempRoom()) : [];
       else wiz.pick = [...wiz.pick.slice(-1), m];
     },
     take: wTake,
@@ -2772,7 +2951,7 @@
   function wizOpen(view, first) {
     wizWait = false;
     wEnd();
-    wiz = { view: 'welcome', sub: '', first: !!first, wifi: !!first || neverSetUp(), wifiAt: Date.now(), err: '', busy: false, seq: 0, done: null, pick: [], names: ['', ''], act: 0, kg: 11, levels: {}, devs: {}, since: 0 };
+    wiz = { view: 'welcome', sub: '', first: !!first, wifi: !!first || neverSetUp(), wifiAt: Date.now(), err: '', busy: false, seq: 0, done: null, pick: [], names: ['', ''], act: 0, kg: 11, levels: {}, devs: {}, since: 0, order: [], early: [], tw: {} };
     wizShown = wizHtml = '';
     if (view !== 'welcome') wGo(view);
     if (!$('wiz').open) $('wiz').showModal();
@@ -2824,7 +3003,8 @@
     const top = m && key === wizShown ? m.scrollTop : 0;
     const foc = ae && host.contains(ae) && ae.dataset.a ? `[data-a="${ae.dataset.a}"]` + (ae.dataset.id ? `[data-id="${CSS.escape(ae.dataset.id)}"]` : '') : '';
     host.innerHTML = html;
-    host.querySelector('main').scrollTop = top;
+    host.querySelector('main').scrollTop = wiz.toEnd ? 1e6 : top;
+    wiz.toEnd = false;
     const f = key !== wizShown ? host.querySelector('h2') : foc && host.querySelector(foc);
     if (f) f.focus({ preventScroll: true });
     wizShown = key;
@@ -2851,7 +3031,7 @@
   $('wiz').addEventListener('keydown', (e) => e.key === 'Enter' && e.target.dataset.n != null && e.target.blur());
   function wEnd() {
     if (!wiz) return;
-    if (wiz.sub === 'run' && wiz.view !== 'conn') wStop();
+    if ((wiz.sub === 'run' || wiz.sub === 'live') && wiz.view !== 'conn') wStop();
     clearTimeout(wiz.timer);
     clearInterval(wizTimer);
     wiz = null;

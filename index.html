@@ -477,6 +477,7 @@ dialog.wizard::backdrop{background:var(--scrim)}
 .wizard .radar span{position:absolute;left:50%;top:50%;width:190px;height:190px;margin:-95px;border-radius:50%;border:2px solid var(--ember);opacity:0;animation:wave 2.7s ease-out infinite} .wizard .radar span:nth-child(2){animation-delay:.9s} .wizard .radar span:nth-child(3){animation-delay:1.8s}
 @keyframes wave{from{transform:scale(.3);opacity:.7}to{transform:scale(1);opacity:0}}
 .wizard .radar + .wz-title{text-align:center} .wizard .radar + .wz-title h2{margin-top:0}
+.wizard .tsens{display:grid;gap:10px;margin-bottom:12px} .wizard .tsens.off{opacity:.6} .wizard .tsens .tnow{margin:0;font-size:13.5px;color:var(--dim)} .wizard .trow2{display:flex;align-items:center;gap:12px} .wizard .trow2>span{flex:1;font-size:15px}
 .wizard .picks{display:grid;gap:10px}
 .wizard .pick{display:flex;align-items:center;gap:13px;width:100%;min-height:68px;padding:12px 14px;border:1px solid var(--line);border-radius:16px;background:var(--card);text-align:left;cursor:pointer}
 .wizard .pick[aria-checked="true"]{border-color:var(--ember);box-shadow:inset 0 0 0 1px var(--ember)}
@@ -686,7 +687,7 @@ body:not(.wide) #todo{margin-bottom:10px}
       <div class="card" id="t-card">
         <div class="card-h"><p class="label">Temperaturen</p><span class="hint" id="t-count" style="margin:0"></span></div>
         <div id="t-list"></div>
-        <button class="btn" id="t-edit" style="width:100%;margin-top:12px">Sensoren koppeln oder ändern</button>
+        <button class="btn" id="t-edit" style="width:100%;margin-top:12px">Sensoren suchen, benennen oder entfernen</button>
       </div>
       <div class="card chart" id="t-chartcard">
         <div class="card-h"><p class="label" id="t-title"></p><span class="now" id="t-now"></span></div>
@@ -774,7 +775,7 @@ body:not(.wide) #todo{margin-bottom:10px}
       <button class="btn" id="s-demo-new">Einrichtung einer neuen Box</button>
     </div>
     <div class="btns">
-      <button class="btn" id="s-wiz">Gas und Batterie einrichten</button>
+      <button class="btn" id="s-wiz">Gas, Batterie und Temperatur einrichten</button>
       <button class="btn" id="s-rescan">Andere Box einrichten (QR scannen)</button>
       <button class="btn" id="s-demo-go">Demo mit Testdaten ansehen</button>
       <button class="btn danger" id="s-remove">Diese Box entfernen</button>
@@ -792,16 +793,6 @@ body:not(.wide) #todo{margin-bottom:10px}
     <div class="sheet-h"><h2 id="bat-h">Beide Batterien</h2><button class="icon-btn" data-close aria-label="Schließen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z" style="fill:currentColor"/></svg></button></div>
     <div id="bat-body"></div>
   </div>
-</dialog>
-
-<!-- ===== Temperature sensors sheet ===== -->
-<dialog class="sheet" id="dlg-temp" aria-labelledby="temp-h">
-  <form class="sheet-in" id="temp-form" autocomplete="off">
-    <div class="sheet-h"><h2 id="temp-h">Temperatursensoren</h2><button class="icon-btn" type="button" data-close aria-label="Schließen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z" style="fill:currentColor"/></svg></button></div>
-    <p class="muted">Gib jedem Sensor einen Namen, zum Beispiel nach dem Platz, an dem er liegt. Bis zu 5 Sensoren sind möglich.</p>
-    <div id="temp-names" style="display:grid;gap:10px"></div>
-    <button class="btn primary" type="submit">Speichern</button>
-  </form>
 </dialog>
 
 <!-- ===== Gas sensor pairing sheet ===== -->
