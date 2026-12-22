@@ -1,7 +1,7 @@
 // COZYCAB service worker: makes the app installable and lets it open without network.
-// App files: network first (updates arrive on the next start), cache as fallback.
+// App files: network first, always revalidated (updates arrive on the next start), cache as fallback.
 // Pinned CDN libraries and fonts: cache first (their URLs never change content).
-const VERSION = 'cozycab-1.12.3';
+const VERSION = 'cozycab-1.12.4';
 const SHELL = [
   './',
   './index.html',
@@ -50,8 +50,11 @@ self.addEventListener('fetch', (e) => {
 
   if (url.origin !== self.location.origin) return;
 
+  // ask GitHub every time (no-cache = revalidate, a tiny 304 if nothing changed) instead of trusting the
+  // browser's own 10-minute cache, so a new version arrives at the very next start. By URL, because a
+  // request of mode "navigate" cannot be copied with new options.
   e.respondWith(
-    fetch(req)
+    fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
       .then((res) => {
         if (res.ok) {
           const copy = res.clone();
