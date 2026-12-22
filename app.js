@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.11.0';
+  const APP_VERSION = '1.11.1';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -828,6 +828,9 @@
   let tempSel = -1; // -1 = not chosen yet: start with the first sensor that watches for frost, usually outside
   let tempMac = null;
   const deg = (v) => (Math.abs(v) < 0.5 ? 0 : Math.round(v)).toLocaleString('de-DE').replace('-', '−');
+  const TEMP_QUIET = 300; // s without a reading: "Kein Empfang"
+  const TEMP_LOW_BAT = 15; // %
+  const agoText = (sec) => (sec < 3600 ? `${Math.max(1, Math.round(sec / 60))}${NB}Min.` : sec < 172800 ? `${Math.round(sec / 3600)}${NB}Std.` : `${Math.round(sec / 86400)}${NB}Tagen`);
   function renderTemp() {
     if (!hasTemp()) return;
     const L = box.state.temps;
@@ -847,8 +850,16 @@
       const sub = [];
       if (v.length > 1) sub.push(`24${NB}Std.: ${deg(Math.min(...v))} bis ${deg(Math.max(...v))}${NB}°C`);
       if (num(s.rh) != null) sub.push(`${Math.round(s.rh)}${NB}%${NB}Feuchte`);
+      // quiet for 5 min (age from A-0.13.1; older boxes only send null values after 30 min): no reception
+      const age = num(s.age);
+      const quiet = t == null || (age != null && age >= TEMP_QUIET);
+      const bat = num(s.b);
+      const info = [];
+      if (quiet) info.push(age == null ? 'Kein Empfang seit dem Start der Box' : `Zuletzt gehört vor ${agoText(age)}`);
+      else if (age != null && age >= 120) info.push(`zuletzt vor ${agoText(age)}`);
+      if (bat != null && !quiet) info.push(bat <= TEMP_LOW_BAT ? `<span class="lowb">Batterie ${bat}${NB}% · bald wechseln</span>` : `Batterie ${bat}${NB}%`);
       // w = keep an eye on frost (outside, water tank), not in the fridge
-      const flag = t == null || !s.w ? '' : t <= 0 ? 'Frost' : t <= 4 ? 'Frostgefahr' : '';
+      const flag = quiet ? 'Kein Empfang' : !s.w ? '' : t <= 0 ? 'Frost' : t <= 4 ? 'Frostgefahr' : '';
       let b = list.children[i];
       if (!b) {
         b = el('button', { class: 'trow', type: 'button' });
@@ -860,7 +871,8 @@
         list.append(b);
       }
       b.setAttribute('aria-pressed', i === tempSel);
-      b.innerHTML = `<span class="tx"><b><span>${esc(s.n)}</span>${flag ? `<span class="flag">${flag}</span>` : ''}</b><small>${sub.join(' · ')}</small></span><span class="tv${flag ? ' cold' : ''}">${de1(t).replace('-', '−')}<small>°C</small></span><i class="dot" aria-hidden="true"></i>`;
+      b.classList.toggle('quiet', quiet);
+      b.innerHTML = `<span class="tx"><b><span>${esc(s.n)}</span>${flag ? `<span class="flag">${flag}</span>` : ''}</b><small>${sub.join(' · ')}</small>${info.length ? `<small>${info.join(' · ')}</small>` : ''}</span><span class="tv${flag && !quiet ? ' cold' : ''}">${t == null ? '–' : de1(t).replace('-', '−')}<small>°C</small></span><i class="dot" aria-hidden="true"></i>`;
     });
     const s = L[tempSel];
     $('t-title').textContent = `${s.n} · 24${NB}Std.`;
@@ -1517,11 +1529,12 @@
     // demo: five sensors; "Innen" and "Schlafplatz" follow the room temperature of the heating
     setTemps() {
       this.s.temps = [
-        { mac: 'DE:64:44:06:49:01', n: 'Innen', t: 14.2, rh: 48, w: 0, b: 100 },
-        { mac: 'DE:64:44:06:49:02', n: 'Schlafplatz', t: 12.9, rh: 55, w: 0, b: 96 },
-        { mac: 'DE:64:44:06:49:03', n: 'Außen', t: -2.4, rh: 81, w: 1, b: 88 },
-        { mac: 'DE:64:44:06:49:04', n: 'Kühlschrank', t: 5.1, rh: 62, w: 0, b: 91 },
-        { mac: 'DE:64:44:06:49:05', n: 'Wassertank', t: 3.2, rh: 70, w: 1, b: 79 },
+        { mac: 'DE:64:44:06:49:01', n: 'Innen', t: 14.2, rh: 48, w: 0, b: 100, age: 3 },
+        { mac: 'DE:64:44:06:49:02', n: 'Schlafplatz', t: 12.9, rh: 55, w: 0, b: 96, age: 8 },
+        { mac: 'DE:64:44:06:49:03', n: 'Außen', t: -2.4, rh: 81, w: 1, b: 88, age: 5 },
+        // demo: one sensor went quiet (battery out), one battery is nearly empty
+        { mac: 'DE:64:44:06:49:04', n: 'Kühlschrank', t: 5.1, rh: 62, w: 0, b: 91, age: 1380 },
+        { mac: 'DE:64:44:06:49:05', n: 'Wassertank', t: 3.2, rh: 70, w: 1, b: 12, age: 2 },
       ];
       const wave = (f) => Array.from({ length: 48 }, (_, i) => +f(i).toFixed(1));
       this.hist.temps = [
