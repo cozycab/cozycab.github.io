@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.11.2';
+  const APP_VERSION = '1.12.0';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -350,7 +350,7 @@
   // Decided by the window width, not by the device: phone = one view + tabs, from 700 px on all views side by side.
   // Landscape additionally moves the temperature chart above the gas facts (third column), so everything fits on one page.
   const mqWide = matchMedia('(min-width:700px)');
-  const mqLand = matchMedia('(min-width:1100px)');
+  const mqLand = matchMedia('(min-width:900px) and (orientation:landscape)');
   const isWide = () => document.body.classList.contains('wide');
   // temperature sensors: only the demo has them so far, the boxes cannot read any yet
   const hasTemp = () => !!(box.state && Array.isArray(box.state.temps) && box.state.temps.length);
@@ -368,15 +368,56 @@
     $('tabtemp').hidden = !temp;
     if ((!batt && tab === 'batt') || (!temp && tab === 'temp')) showTab('heizung');
     if (batt && autoTab) showTab('batt');
-    if (land) $('view-gas').insertBefore($('roomcard'), $('factscard'));
-    else if (wide && batt) $('view-batt').append($('roomcard'));
-    else $('view-heizung').append($('roomcard'));
-    $(wide && batt ? 'view-batt' : 'view-temp').append($('t-card'));
-    $(wide && batt ? (land ? 'view-heizung' : 'view-batt') : 'view-temp').append($('t-chartcard'));
+    // the tablet shows an overview; charts and rarely used settings open in the details sheet (openMore)
+    if ($('dlg-more').open) $('dlg-more').close();
+    moreBack();
+    $('view-heizung').append($('roomcard'));
+    $('view-temp').append($('t-card'), $('t-chartcard'));
     $('t-card').hidden = $('t-chartcard').hidden = !temp;
+    tickClock();
     showViews();
     keepAwake();
   }
+  // ---------- tablet: details sheet ----------
+  // The card's own elements are moved into the sheet and back afterwards, so their handlers and rendering stay as they are.
+  const MORE = {
+    heat: { title: 'Heizung', ids: ['planrow', 'heat-more', 'roomcard'] },
+    gas: { title: 'Gas', ids: ['factscard', 'pair-entry'] },
+    temp: { title: 'Temperatur', ids: ['t-chartcard', 't-edit'] },
+  };
+  var moreMoved = []; // var: layout() may run before this line
+  function moreBack() {
+    moreMoved.forEach(([n, mark]) => { mark.replaceWith(n); });
+    moreMoved = [];
+  }
+  function openMore(kind) {
+    moreBack();
+    const m = MORE[kind];
+    $('more-h').textContent = kind === 'temp' && box.state && box.state.temps && box.state.temps[tempSel] ? box.state.temps[tempSel].n : m.title;
+    m.ids.forEach((id) => {
+      const n = $(id);
+      const mark = document.createComment(id);
+      n.replaceWith(mark);
+      $('more-body').append(n);
+      moreMoved.push([n, mark]);
+    });
+    if (!$('dlg-more').open) $('dlg-more').showModal();
+    if (kind === 'temp') renderTemp();
+    if (kind === 'heat') renderChart();
+  }
+  $('dlg-more').addEventListener('close', moreBack);
+  $('heat-more-btn').addEventListener('click', () => openMore('heat'));
+  $('gas-more-btn').addEventListener('click', () => openMore('gas'));
+  $('temp-more-btn').addEventListener('click', () => openMore('temp'));
+  // tablet header: time and date, as on a wall display
+  function tickClock() {
+    if (!isWide()) return;
+    const d = new Date();
+    $('clock-t').textContent = d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    $('clock-d').textContent = d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
+  }
+  setInterval(tickClock, 15000);
+
   function showViews() {
     $('view-batt').hidden = !showBat() || (!isWide() && tab !== 'batt');
     $('view-heizung').hidden = !isWide() && tab !== 'heizung';
@@ -613,6 +654,8 @@
     const un = gasUnpaired();
     $('bottles').innerHTML = bottle('l', nm[0], a, act === 0, un[0]) + bottle('r', nm[1], b, act === 1, un[1]);
     $('pair-entry').hidden = !canPair();
+    // tablet: the pairing button stays on the overview only while no sensor is paired at all
+    $('pair-entry').classList.toggle('need', !!(un[0] && un[1]));
     $('btn-pair').textContent = un[0] && un[1] ? 'Gassensoren jetzt koppeln' : 'Gassensoren koppeln oder ändern';
     $('btn-pair').classList.toggle('primary', un[0] && un[1]);
     $('gas-act-box').hidden = act == null;
@@ -792,7 +835,7 @@
     }
     const n = vals.length - 1;
     const step = h.room_step || 1800;
-    const W = 300, H = isWide() ? 104 : 124, L = 30, R = 6, T = 8, B = 22;
+    const W = 300, H = isWide() ? 150 : 124, L = 30, R = 6, T = 8, B = 22;
     const xs = (i) => L + ((W - L - R) * i) / n;
     const ys = (v) => T + (H - T - B) * (1 - v / 100);
     let g = '';
@@ -866,13 +909,16 @@
         b.addEventListener('click', () => {
           tempSel = i;
           tempMac = box.state.temps[i] && box.state.temps[i].mac;
-          renderTemp();
+          if (isWide() && !$('dlg-more').open) openMore('temp');
+          else renderTemp();
         });
         list.append(b);
       }
       b.setAttribute('aria-pressed', i === tempSel);
       b.classList.toggle('quiet', quiet);
-      b.innerHTML = `<span class="tx"><b><span>${esc(s.n)}</span>${flag ? `<span class="flag">${flag}</span>` : ''}</b><small>${sub.join(' · ')}</small>${info.length ? `<small>${info.join(' · ')}</small>` : ''}</span><span class="tv${flag && !quiet ? ' cold' : ''}">${t == null ? '–' : de1(t).replace('-', '−')}<small>°C</small></span><i class="dot" aria-hidden="true"></i>`;
+      // tablet tile: one line only
+      const tl = quiet ? (age == null ? 'kein Empfang' : `zuletzt vor ${agoText(age)}`) : [num(s.rh) != null ? `${Math.round(s.rh)}${NB}% Feuchte` : '', bat != null && bat <= TEMP_LOW_BAT ? `<span class="lowb">Akku ${bat}${NB}%</span>` : ''].filter(Boolean).join(' · ');
+      b.innerHTML = `<span class="tx"><b><span>${esc(s.n)}</span>${flag ? `<span class="flag">${flag}</span>` : ''}</b><small>${sub.join(' · ')}</small>${info.length ? `<small>${info.join(' · ')}</small>` : ''}<small class="tl">${tl}</small></span><span class="tv${flag && !quiet ? ' cold' : ''}">${t == null ? '–' : de1(t).replace('-', '−')}<small>°C</small></span><i class="dot" aria-hidden="true"></i>`;
     });
     const s = L[tempSel];
     $('t-title').textContent = `${s.n} · 24${NB}Std.`;
@@ -1753,9 +1799,10 @@
       this.s.cmd_seq = cmd.seq;
       this.emit();
     }
-    // demo: three SwitchBot sensors nearby, a fourth one belongs to the neighbours
+    // demo: "Innen" (already added) and three new SwitchBot sensors nearby, one more belongs to the neighbours
     scanTemps(cmd) {
       const near = [
+        { mac: 'DE:64:44:06:49:01', t: 14.2, rh: 48, rssi: -48 }, // "Innen", already in the box
         { mac: 'DE:64:44:06:49:6D', t: 13.8, rh: 51, rssi: -52 },
         { mac: 'DE:64:44:06:51:A2', t: -1.9, rh: 83, rssi: -66 },
         { mac: 'DE:64:44:06:53:17', t: 4.9, rh: 64, rssi: -71 },
@@ -2558,12 +2605,19 @@
   const wOffer = () => {
     const l = wList();
     const good = l.filter((c) => c.rssi >= WEAK_RSSI || c.slot);
-    return good.length ? good : l;
+    // temperature sensors already in the box go to the end, the new ones are what the search is for
+    return (good.length ? good : l).slice().sort((a, b) => (a.paired ? 1 : 0) - (b.paired ? 1 : 0));
   };
-  const wPicks = (list, unnamed) => `<div class="picks">${list.map((c) => {
+  const wPicks = (list, unnamed) => `<div class="picks">${list.map((c, i) => {
     const on = wiz.pick.includes(c.mac);
+    const head = c.paired && (i === 0 || !list[i - 1].paired) ? '<p class="label picks-h">Schon hinzugefügt</p>' : '';
+    // already in the box: a line to recognise it, no checkbox (removing is on the next page)
+    if (c.paired) {
+      const known = tempList().find((x) => x.mac === c.mac) || {};
+      return `${head}<div class="pick known"><span class="tx"><b>${esc(known.n || c.name || unnamed)}</b><small>${num(c.t) != null ? `jetzt ${de1(num(c.t)).replace('-', '−')}${NB}°C · ` : ''}Signal ${sigText(c.rssi)}</small></span></div>`;
+    }
     const n = sigBars(c.rssi);
-    return `<button class="pick" role="checkbox" aria-checked="${on}" data-a="pick" data-id="${esc(c.mac)}"><span class="box">${on ? wSvg('ok') : ''}</span><span class="tx"><b>${esc(c.name || unnamed)}</b><small>${num(c.t) != null ? `jetzt ${de1(num(c.t)).replace('-', '−')}${NB}°C · ` : ''}Signal ${sigText(c.rssi)}${c.name ? '' : ' · ' + esc(c.mac.slice(-5))}${c.sync ? ' · Taste gedrückt' : ''}${c.paired ? ' · schon hinzugefügt' : ''}</small></span><span class="bars" aria-hidden="true">${[5, 8, 11, 14].map((h, k) => `<i class="${k < n ? 'on' : ''}" style="height:${h}px"></i>`).join('')}</span></button>`;
+    return `${head}<button class="pick" role="checkbox" aria-checked="${on}" data-a="pick" data-id="${esc(c.mac)}"><span class="box">${on ? wSvg('ok') : ''}</span><span class="tx"><b>${esc(c.name || unnamed)}</b><small>${num(c.t) != null ? `jetzt ${de1(num(c.t)).replace('-', '−')}${NB}°C · ` : ''}Signal ${sigText(c.rssi)}${c.name ? '' : ' · ' + esc(c.mac.slice(-5))}${c.sync ? ' · Taste gedrückt' : ''}</small></span><span class="bars" aria-hidden="true">${[5, 8, 11, 14].map((h, k) => `<i class="${k < n ? 'on' : ''}" style="height:${h}px"></i>`).join('')}</span></button>`;
   }).join('')}</div>`;
   const wPickBtn = (one) => {
     const n = wiz.pick.length;
@@ -2709,9 +2763,10 @@
         wHelp(['Ist die Batterielasche gezogen, und blinkt die LED, wenn du kurz auf den Knopf drückst?', 'Liegt der Sensor näher als 10 m an der Box, und nicht hinter Metall?', 'Andere Modelle als SwitchBot Innen/Außen kann die Box noch nicht lesen.']), wFoot(wBtn('search', 'Erneut suchen', 1), wBtn('skip', 'Später einrichten')));
       if (wiz.sub === 'found') {
         const room = wTempRoom();
-        const others = 5 - room;
+        const others = tempList().length;
+        const fresh = F.filter((c) => !c.paired).length;
         const say = !room ? 'Es sind schon fünf Sensoren hinzugefügt. Entferne zuerst einen.' : others ? `${others === 1 ? 'Ein Sensor ist' : others + ' Sensoren sind'} schon hinzugefügt. Du kannst noch ${room === 1 ? 'einen' : room} dazunehmen.` : 'Wähle deine aus, höchstens fünf.';
-        return wPage(wHead('temp', 1), wTitle('temp', F.length === 1 ? 'Ein Sensor gefunden' : `${F.length} Sensoren gefunden`, say) + wPicks(F, 'SwitchBot') +
+        return wPage(wHead('temp', 1), wTitle('temp', !fresh ? 'Keine neuen Sensoren gefunden' : fresh === 1 ? (others ? 'Ein neuer Sensor gefunden' : 'Ein Sensor gefunden') : `${fresh} ${others ? 'neue ' : ''}Sensoren gefunden`, say) + wPicks(F, 'SwitchBot') +
           '<p class="hint">Unsicher, welcher welcher ist? Nimm einen Sensor kurz in die Hand und such noch einmal: Seine Temperatur steigt.</p>',
           wFoot(wBtn('take', wiz.busy ? 'Wird gespeichert …' : wiz.pick.length ? `${wiz.pick.length === 1 ? 'Sensor' : wiz.pick.length + ' Sensoren'} übernehmen` : 'Bitte auswählen', 1, !wiz.pick.length || wiz.busy), wBtn('search', 'Erneut suchen', 0, wiz.busy)));
       }
@@ -2765,7 +2820,8 @@
     Object.keys(wiz.names).filter((k) => k[0] === 't').forEach((k) => delete wiz.names[k]);
   }
   // how many of the found sensors can be chosen: paired ones that were not found keep their place
-  const wTempRoom = () => 5 - tempList().filter((x) => !wList().some((c) => c.mac === x.mac)).length;
+  // sensors already in the box keep their place: only new ones are chosen in a search
+  const wTempRoom = () => Math.max(0, 5 - tempList().length);
   // the whole list as the box wants it, with what is typed in the assistant
   function wTempList(drop) {
     return tempList().filter((x) => x.mac !== drop).map((x) => {
@@ -2844,7 +2900,7 @@
       if (!over && t < 25) return;
       if (!over) wStop();
       const F = wOffer();
-      wiz.pick = [...F.filter((c) => c.paired), ...F.filter((c) => !c.paired && c.rssi >= -75)].slice(0, wTempRoom()).map((c) => c.mac);
+      wiz.pick = F.filter((c) => !c.paired && c.rssi >= -75).slice(0, wTempRoom()).map((c) => c.mac);
       wiz.sub = 'found';
       return;
     }
@@ -2860,9 +2916,8 @@
   }
   function wTake() {
     if (wiz.view === 'temp') {
-      // sensors that were found but not chosen are removed; paired ones that were not found stay
-      const found = wList().map((c) => c.mac);
-      const keep = wTempList().filter((x) => !found.includes(x.mac) || wiz.pick.includes(x.mac));
+      // the sensors in the box all stay (removing is on the next page), the chosen new ones are added
+      const keep = wTempList();
       const add = wiz.pick.filter((m) => !keep.some((x) => x.mac === m)).map((mac) => ({ mac, n: '', w: 0 }));
       const list = [...keep, ...add].slice(0, 5);
       add.forEach((x) => (x.n = 'Sensor ' + (list.indexOf(x) + 1)));
