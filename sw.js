@@ -1,7 +1,7 @@
 // COZYCAB service worker: makes the app installable and lets it open without network.
 // App files: network first, always revalidated (updates arrive on the next start), cache as fallback.
 // Pinned CDN libraries and fonts: cache first (their URLs never change content).
-const VERSION = 'cozycab-1.12.5';
+const VERSION = 'cozycab-1.12.6';
 const SHELL = [
   './',
   './index.html',

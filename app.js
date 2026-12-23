@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.12.5';
+  const APP_VERSION = '1.12.6';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -980,6 +980,8 @@
     host.firstElementChild.setAttribute('aria-label', `${name}: Temperatur der letzten 24 Stunden, zuletzt ${de1(vals[last])} Grad`);
   }
 
+  // demo inside the device frame on the website: visitors have no box yet, so no way to the setup
+  const FRAMED = window.self !== window.top;
   const leaveText = () => (cfg ? 'Zurück zu meiner Box' : 'Echte Box einrichten');
   function render() {
     if (!mode) return;
@@ -992,6 +994,7 @@
     // line below the logo: camper name only; the age is in the sync line and the offline banner
     $('demobar').hidden = mode !== 'demo';
     $('demo-setup').textContent = leaveText();
+    $('demo-setup').hidden = FRAMED;
     connPill();
     const wide = isWide();
     $('banners-top').replaceChildren(...(wide ? banners(false, true, false) : []));
@@ -2236,6 +2239,7 @@
     $('s-demo').hidden = mode !== 'demo';
     $('s-remove').hidden = mode === 'demo' || !cfg;
     $('s-demo-go').hidden = mode === 'demo';
+    $('s-rescan').hidden = FRAMED && mode === 'demo';
     $('s-rescan').textContent = mode === 'demo' ? leaveText() : 'Andere Box einrichten (QR scannen)';
     if (link instanceof DemoLink) {
       $('s-demo-off').textContent = link.off ? 'Box wieder online schalten' : 'Box offline schalten';
