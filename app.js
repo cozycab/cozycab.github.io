@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.12.7';
+  const APP_VERSION = '1.12.8';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -982,6 +982,17 @@
 
   // demo inside the device frame on the website: visitors have no box yet, so no way to the setup
   const FRAMED = window.self !== window.top;
+  // the same for the direct demo link of the website (?demo=web); kept for this tab because the address is cleaned
+  const VISITOR = (() => {
+    const web = new URLSearchParams(location.search).get('demo') === 'web';
+    try {
+      if (web) sessionStorage.setItem('cozy-visitor', '1');
+      return web || sessionStorage.getItem('cozy-visitor') === '1';
+    } catch (e) {
+      return web;
+    }
+  })();
+  const noSetup = () => FRAMED || (VISITOR && !cfg);
   const leaveText = () => (cfg ? 'Zurück zu meiner Box' : 'Echte Box einrichten');
   function render() {
     if (!mode) return;
@@ -994,7 +1005,7 @@
     // line below the logo: camper name only; the age is in the sync line and the offline banner
     $('demobar').hidden = mode !== 'demo';
     $('demo-setup').textContent = leaveText();
-    $('demo-setup').hidden = FRAMED;
+    $('demo-setup').hidden = noSetup();
     connPill();
     const wide = isWide();
     $('banners-top').replaceChildren(...(wide ? banners(false, true, false) : []));
@@ -2239,7 +2250,7 @@
     $('s-demo').hidden = mode !== 'demo';
     $('s-remove').hidden = mode === 'demo' || !cfg;
     $('s-demo-go').hidden = mode === 'demo';
-    $('s-rescan').hidden = FRAMED && mode === 'demo';
+    $('s-rescan').hidden = noSetup() && mode === 'demo';
     $('s-rescan').textContent = mode === 'demo' ? leaveText() : 'Andere Box einrichten (QR scannen)';
     if (link instanceof DemoLink) {
       $('s-demo-off').textContent = link.off ? 'Box wieder online schalten' : 'Box offline schalten';
