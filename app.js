@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.12.6';
+  const APP_VERSION = '1.12.7';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',

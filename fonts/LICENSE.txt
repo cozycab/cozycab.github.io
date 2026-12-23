@@ -1,0 +1,3 @@
+Outfit, Inter, Manrope and JetBrains Mono: SIL Open Font License 1.1, https://openfontlicense.org
+Copyright: The Outfit Project Authors, The Inter Project Authors, The Manrope Project Authors, The JetBrains Mono Project Authors.
+Latin subsets from Google Fonts, unmodified. Served from here so that no visitor data goes to Google.
