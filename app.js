@@ -2,7 +2,9 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.12.8';
+  const APP_VERSION = '1.13.0';
+  // not released to customers yet: the public demo shows "Ausrichten" only with ?demo&ausrichten
+  const DEMO_LEVEL = /ausrichten/.test(location.search);
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -437,7 +439,7 @@
 
   // Keep the screen on (tablet on the wall). Default on for tablets; phones and PCs never hold the lock.
   const isTablet = () => 'wakeLock' in navigator && Math.min(screen.width, screen.height) >= 600 && matchMedia('(pointer:coarse)').matches;
-  const wantAwake = () => isTablet() && prefs.awake !== false && !$('views').hidden && document.visibilityState === 'visible';
+  const wantAwake = () => 'wakeLock' in navigator && document.visibilityState === 'visible' && (!!lv || (isTablet() && prefs.awake !== false && !$('views').hidden));
   let wakeLock = null;
   let wakeBusy = false;
   async function keepAwake() {
@@ -1007,6 +1009,8 @@
     $('demo-setup').textContent = leaveText();
     $('demo-setup').hidden = noSetup();
     connPill();
+    $('btn-level').hidden = !canLevel();
+    document.body.classList.toggle('lvl', canLevel());
     const wide = isWide();
     $('banners-top').replaceChildren(...(wide ? banners(false, true, false) : []));
     $('banners-h').replaceChildren(...banners(false, !wide));
@@ -1478,6 +1482,7 @@
         cfgMsg = 'ok';
         if ($('dlg-settings').open) renderSettings();
       }
+      lvAck(obj.cmd_seq);
       reportVersion();
       render();
       if ($('dlg-pair').open) renderPair();
@@ -1489,6 +1494,7 @@
       if ($('dlg-pair').open) renderPair();
       wTick();
     },
+    level: (obj) => lvMsg(obj),
     hist(obj) {
       if (obj && typeof obj === 'object') box.hist = obj;
       render();
@@ -1525,6 +1531,7 @@
       c.on('connect', () => {
         this.h.conn('up');
         c.subscribe(['status', 'state', 'hist', 'scan'].map((t) => this.base + t), { qos: 1 });
+        if (this.lvl) c.subscribe(this.base + 'level', { qos: 0 });
       });
       c.on('reconnect', () => this.h.conn('connecting'));
       c.on('offline', () => this.h.conn('down'));
@@ -1539,7 +1546,7 @@
         const sub = topic.slice(this.base.length);
         const txt = dec.decode(payload);
         if (sub === 'status') return this.h.status(txt.trim());
-        if (sub !== 'state' && sub !== 'hist' && sub !== 'scan') return;
+        if (!['state', 'hist', 'scan', 'level'].includes(sub)) return;
         if (!txt) return; // cleared retained message
         try {
           this.h[sub](JSON.parse(txt));
@@ -1552,6 +1559,14 @@
       if (!this.c || !this.c.connected) return false;
       this.c.publish(this.base + 'cmd', JSON.stringify(cmd), { qos: 1, retain: false });
       return true;
+    }
+    // tilt values: only while the view is open, they come 5 times a second
+    level(on) {
+      this.lvl = on;
+      if (this.c && this.c.connected) this.c[on ? 'subscribe' : 'unsubscribe'](this.base + 'level');
+    }
+    askLevel(n) {
+      if (this.c && this.c.connected) this.c.publish(this.base + 'cmd', JSON.stringify({ lvl: n }), { qos: 0 });
     }
     wake() {
       if (this.c && !this.c.connected && !this.c.disconnecting && box.conn !== 'auth') this.c.reconnect();
@@ -1589,6 +1604,7 @@
         bat_mac: ['64:33:DB:00:00:01', '64:33:DB:00:00:02'],
         truma: { cp_plus: 1, error: 0, err_code: 0, status: 3, room: 14.2, room_set: 21, room_on: 1, water: 38.5, water_set: 40, water_on: 1, fan: 1, energy: 'gas', lin_fault: 0 },
         bat: null,
+        lvl: DEMO_LEVEL && { mac: 'D2:1E:00:00:00:01', base: 380, track: 180, wedge: 12, front: 0, zero: 0, p0: 0, q0: 0 },
         plan: { v: 1, on: 1, e: [[1, 127, 390, 510, 21, 10, 5, 40, 1], [2, 127, 1020, 1320, 21, 1, 5, 0, 1], [3, 96, 540, 1020, 19, 1, 5, 0, 0]], h: [0, 0], w: [0, 0], no: [0, 0] },
       };
       this.planId = 3;
@@ -1669,6 +1685,14 @@
     }
     sendCmd(cmd) {
       if (this.off) return false;
+      if (cmd.level) {
+        setTimeout(() => {
+          Object.assign(this.s.lvl, cmd.level);
+          this.s.cmd_seq = cmd.seq;
+          this.emit();
+        }, 500);
+        return true;
+      }
       if (cmd.pair) {
         setTimeout(() => this.pair(cmd), 600);
         return true;
@@ -1764,6 +1788,7 @@
       clearTimeout(this.upIv);
       const none = { mac: null, k: null, chk: null, level: null, temp: null, batt: null, q: null };
       Object.assign(this.s, { gas_a: none, gas_b: Object.assign({}, none), bat: undefined, bat_mac: [null, null], pair: 0, temps: [] });
+      this.s.lvl = DEMO_LEVEL && { mac: null, base: 0, track: 0, wedge: 12, front: 0, zero: 0, p0: 0, q0: 0 };
       Object.assign(this.s.cfg, { ga: '', gb: '', act: 0, kg: 0, no: 0 });
       Object.assign(this.hist, { gas_a: [], gas_b: [], bat: undefined });
       this.cut = null;
@@ -1776,6 +1801,7 @@
       if (p.scan) this.what = p.what;
       if (p.temps) return this.pairTemps(cmd);
       if (this.what === 'temp' && (p.scan || p.stop)) return this.scanTemps(cmd);
+      if (this.what === 'level' && (p.scan || p.stop)) return this.scanLevel(cmd);
       const bat = this.what === 'bat' || 'ba' in p;
       const near = bat ? [
         { mac: '64:33:DB:00:00:01', name: 'A1002021010001', rssi: -61 },
@@ -1836,6 +1862,43 @@
       }
       this.s.cmd_seq = cmd.seq;
       this.emit();
+    }
+    scanLevel(cmd) {
+      clearInterval(this.scanIv);
+      const near = [{ mac: 'D2:1E:00:00:00:01', name: 'EasyLevel 00:01', rssi: -48 }, { mac: 'D2:1E:00:00:00:02', name: 'EasyLevel 00:02', rssi: -86 }];
+      let n = 0;
+      const say = (done) => this.h.scan({ src: 'easylevel', left: done ? 0 : 30, done: done ? 1 : 0, list: near.slice(0, n).map((c) => Object.assign({ paired: c.mac === this.s.lvl.mac ? 1 : undefined }, c)) });
+      if (cmd.pair.scan) this.scanIv = setInterval(() => (++n > 8 ? (clearInterval(this.scanIv), say(true)) : say(false)), 2000);
+      this.s.cmd_seq = cmd.seq;
+      this.emit();
+    }
+    // demo: the camper stands crooked and drives onto the wedges as soon as the app says so
+    level(on) {
+      clearInterval(this.lvIv);
+      this.drive = null;
+      if (!on) return;
+      const T = { p: -1.4, q: 1.2 };
+      const t0 = performance.now();
+      const g = 180 / Math.PI;
+      let goAt = 0;
+      this.lvIv = setInterval(() => {
+        const now = performance.now();
+        const c = this.s.lvl;
+        const st = now - t0 < 1200 ? 1 : now - t0 < 2000 ? 2 : 3;
+        if (this.off || !c.mac) return;
+        if (!this.drive) goAt = now + 1500;
+        else if (now > goAt) {
+          const len = 'vh'.includes(this.drive) ? c.base : c.track;
+          const ax = 'vh'.includes(this.drive) ? 'p' : 'q';
+          const up = 'vr'.includes(this.drive) ? 1 : -1;
+          if (T[ax] * up < 0) T[ax] += (up * 0.35 * g) / len; // 1.75 cm per second
+        }
+        const w = () => (Math.random() - 0.5) * 0.03;
+        this.h.level(st === 3 ? { st, b: Math.round(now), p: T.p + w(), q: T.q + w() } : { st, b: Math.round(now) });
+      }, 200);
+    }
+    askLevel(n) {
+      if (!this.off) setTimeout(() => this.h.level({ r: n, b: Math.round(performance.now()) }), 60);
     }
     // demo: "Innen" (already added) and three new SwitchBot sensors nearby, one more belongs to the neighbours
     scanTemps(cmd) {
@@ -1916,12 +1979,14 @@
     stop() {
       clearInterval(this.iv);
       clearInterval(this.scanIv);
+      clearInterval(this.lvIv);
       clearTimeout(this.upIv);
     }
   }
 
   // ---------- mode switching ----------
   function resetBox() {
+    if ($('lvl').open) $('lvl').close();
     if (link) link.stop();
     link = null;
     Object.assign(box, { conn: 'idle', status: null, state: null, hist: null, scan: null, seenAt: 0 });
@@ -3161,6 +3226,412 @@
     if (setupTodo().length) wizOpen('welcome', true);
     else wizWait = false;
   }
+
+  // ---------- levelling ("Ausrichten", firmware A-0.14.0+, contract section 13) ----------
+  // The box reads an EasyLevel tilt sensor while this view is open and sends the tilt 5 times a second on the topic
+  // "level". Everything else happens here: age of the values, zero position, cm per wheel, the instruction.
+  const LV_OK = 2; // cm; up to this difference per direction counts as level
+  const LV_STALE = 1200; // ms; older values must not guide a driver
+  const LV_PAUSE = 15 * 60000; // nothing moved for this long: let the sensor sleep
+  const LV_LIM = { base: [150, 800, 'Der Radstand'], track: [100, 260, 'Die Spurweite'], wedge: [3, 30, 'Die Keilhöhe'] };
+  const LV_STEP = {
+    v: { w: ['vl', 'vr'], put: 'Keile vor beide Vorderräder', side: 'vorn' },
+    h: { w: ['hl', 'hr'], put: 'Keile vor beide Hinterräder', side: 'hinten' },
+    l: { w: ['vl', 'hl'], put: 'Keile vor die linken Räder', side: 'links' },
+    r: { w: ['vr', 'hr'], put: 'Keile vor die rechten Räder', side: 'rechts' },
+  };
+  const LV_NAME = { vl: 'vorn links', vr: 'vorn rechts', hl: 'hinten links', hr: 'hinten rechts' };
+  const LV_FRONT = ['Der Pfeil an der langen Seite zeigt nach vorn', 'Der Pfeil an der kurzen Seite zeigt nach vorn', 'Der Pfeil an der langen Seite zeigt nach hinten', 'Der Pfeil an der kurzen Seite zeigt nach hinten'];
+  const LV_IC = {
+    x: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>',
+    tick: '<svg viewBox="0 0 36 36" aria-hidden="true"><path d="M8 19l7 7 13-15" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    up: '<svg viewBox="0 0 22 14" aria-hidden="true"><path d="M3 12l8-8 8 8" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  };
+  let lv = null; // the open view, null = closed
+  let lvTimer = null;
+  let lvAudio = null;
+  const canLevel = () => !!(box.state && box.state.lvl && typeof box.state.lvl === 'object');
+  const lvCfg = () => (canLevel() ? box.state.lvl : {});
+  const lvReady = () => !!lvCfg().mac && num(lvCfg().base) > 0 && num(lvCfg().track) > 0;
+
+  function lvOpen() {
+    const now = performance.now();
+    lv = { view: '', at: now, sync: [], sent: new Map(), n: 0, asked: 0, st: 0, stAt: now, msgAt: 0, vals: [], moved: now, ref: null, drive: null, latch: 0, stale: 0, draft: null, err: '', ask: false, seq: 0, busy: '', html: {}, scanAt: 0 };
+    lvGo(!lvCfg().mac ? 'pair' : lvReady() ? 'live' : 'set');
+    $('lvl').showModal();
+    if (link) link.level(true);
+    clearInterval(lvTimer);
+    lvTimer = setInterval(lvTick, 200);
+    lvTick();
+    keepAwake();
+  }
+  function lvGo(v) {
+    if (lv.view === 'pair' && v !== 'pair') lvStopSearch();
+    const c = lvCfg();
+    Object.assign(lv, { view: v, drive: null, latch: 0, err: '', ask: false, html: {}, moved: performance.now(), stAt: performance.now() });
+    if (v === 'set') lv.draft = { base: c.base || '', track: c.track || '', wedge: c.wedge || 12, front: c.front || 0 };
+    $('lvl').className = 'lvd v-' + v;
+    $('lvl').innerHTML = `<div class="lv-scr"><div class="lv-head"><h2 tabindex="-1">${{ live: 'Ausrichten', set: 'Einstellungen', pair: 'EasyLevel koppeln' }[v]}</h2><div class="r"><span class="pill" id="lv-pill" role="status"><i></i><span></span></span>${v === 'live' ? `<button class="icon-btn" data-l="set" aria-label="Ausrichten einstellen">${$('btn-settings').innerHTML}</button>` : ''}<button class="icon-btn" data-l="close" aria-label="${v === 'set' && lvReady() ? 'Zurück zum Ausrichten' : 'Schließen'}">${LV_IC.x}</button></div></div>
+      <p class="sr" id="lv-sr" aria-live="assertive"></p><div class="lv-body" id="lv-body">${v === 'live' ? '<div id="lv-say"></div><div class="card pl" id="lv-plan"></div><div id="lv-btn"></div><p class="deg" id="lv-deg"></p>' : ''}</div></div>`;
+    if (v === 'set') lvDrawSet();
+    if (v === 'pair') lvSearch();
+  }
+  function lvClose() {
+    if (!lv) return;
+    if (lv.view === 'pair') lvStopSearch();
+    lv = null;
+    clearInterval(lvTimer);
+    if (link) link.level(false);
+    $('lvl').replaceChildren();
+    keepAwake();
+  }
+
+  // ---- messages of the box ----
+  function lvMsg(o) {
+    if (!lv || !o || typeof o !== 'object') return;
+    const now = performance.now();
+    lv.msgAt = now;
+    if (o.r != null) {
+      const t0 = lv.sent.get(o.r);
+      if (t0 == null) return;
+      lv.sent.delete(o.r);
+      const s = { rtt: now - t0, off: o.b - (now + t0) / 2 };
+      const old = lvClock();
+      if (old && Math.abs(s.off - old.off) > 3000) lv.sync = []; // the box has restarted, its clock begins at 0 again
+      lv.sync.push(s);
+      if (lv.sync.length > 10) lv.sync.shift();
+      return;
+    }
+    if (num(o.st) !== lv.st) Object.assign(lv, { st: num(o.st) || 0, stAt: now });
+    const c = lvClock();
+    if (num(o.p) == null || num(o.q) == null || !c) return;
+    const v = { t: o.b - c.off, p: o.p, q: o.q };
+    if (lv.vals.length && v.t < lv.vals[lv.vals.length - 1].t) {
+      if (lv.vals[lv.vals.length - 1].t - v.t < 1000) return; // overtaken by a newer one
+      lv.vals = [];
+    }
+    lv.vals.push(v);
+    while (lv.vals.length > 15) lv.vals.shift();
+    if (!lv.ref || Math.abs(lv.ref.p - v.p) > 0.3 || Math.abs(lv.ref.q - v.q) > 0.3) Object.assign(lv, { ref: v, moved: now });
+  }
+  // box clock against phone clock: the fastest of the last answers is the most exact one
+  const lvClock = () => lv.sync.reduce((a, b) => (a && a.rtt <= b.rtt ? a : b), null);
+
+  // ---- arithmetic ----
+  // Sensor reading -> camper: subtract the "level" position, then turn it the way the sensor lies (quarter turns clockwise)
+  function lvTilt(v, front = lvCfg().front || 0) {
+    const c = lvCfg();
+    const p = v.p - (c.zero ? c.p0 / 100 : 0);
+    const q = v.q - (c.zero ? c.q0 / 100 : 0);
+    return [{ p, q }, { p: -q, q: p }, { p: -p, q: -q }, { p: q, q: -p }][front]; // p > 0 front higher, q > 0 right higher
+  }
+  // cm each end still has to go up, negative = already higher than the other one
+  function lvLift(v) {
+    const t = lvTilt(v);
+    const r = Math.PI / 180;
+    const L = lvCfg().base * Math.sin(t.p * r);
+    const Q = lvCfg().track * Math.sin(t.q * r);
+    return Object.assign(t, { lift: { v: -L, h: L, l: Q, r: -Q } });
+  }
+  // cm per second the end k is going up, from the last second or so
+  function lvSpeed(k) {
+    const last = lv.vals[lv.vals.length - 1];
+    const from = lv.vals.find((x) => last.t - x.t < 1100);
+    return last.t - from.t < 300 ? 0 : ((lvLift(from).lift[k] - lvLift(last).lift[k]) / (last.t - from.t)) * 1000;
+  }
+  const lvCm = (x) => Math.round(Math.abs(x));
+  const lvBig = (x) => `<i class="big">${lvCm(x)}<small>cm</small></i>`;
+  // What to do now: one step at a time, never more than two wheels. While driving, the step stays, so passing the goal
+  // says "back" and not "the other end up".
+  function lvView(c, age, now) {
+    if (lv.drive) {
+      const k = lv.drive;
+      const x = c.lift[k];
+      const up = lvSpeed(k);
+      // STOPP comes early by what the camper still climbs until the driver sees it
+      const ahead = Math.max(0, Math.min(6, up * (age / 1000 + 0.4)));
+      if (!lv.latch && Math.abs(x) <= LV_OK + (x > 0 ? ahead : 0)) {
+        lv.latch = now;
+        lvBeep();
+      }
+      // it stays until the camper stands: only then the value counts
+      if (lv.latch && now - lv.latch > 2000 && Math.abs(up) < 0.6 && Math.abs(x) > LV_OK) lv.latch = 0;
+      if (lv.latch) {
+        const good = Math.abs(x) <= LV_OK && now - lv.latch > 1000 && Math.abs(up) < 0.6;
+        return { cls: 'stop', say: 'STOPP', sub: good ? 'Handbremse anziehen, dann „Fertig“.' : 'Stehen bleiben, die App prüft den Wert.', step: k, n: x, done: good, btn: good ? ['done', 'Fertig', 1] : ['cancel', 'Abbrechen'] };
+      }
+      if (x > 0) return { say: 'Langsam vorfahren', big: x, sub: 'Höhe fehlt noch, STOPP kommt von selbst', step: k, n: x, btn: ['cancel', 'Abbrechen'] };
+      return { say: 'Zu weit, etwas zurück', big: x, sub: 'zu hoch', step: k, n: x, btn: ['cancel', 'Abbrechen'] };
+    }
+    const todo = [c.lift.v > 0 ? 'v' : 'h', c.lift.l > 0 ? 'l' : 'r'].filter((k) => c.lift[k] > LV_OK).sort((a, b) => c.lift[b] - c.lift[a]);
+    if (!todo.length) return { cls: 'ok', say: 'Steht gerade', sub: 'Höchstens 2 cm Unterschied', ok: 1 };
+    const [k, next] = todo;
+    const x = c.lift[k];
+    const s = LV_STEP[k];
+    const max = lvCfg().wedge;
+    if (x > max + LV_OK) return { say: 'Zu schräg für deine Keile', sub: `Es fehlen ${s.side} ${lvCm(x)} cm, deine Keile schaffen ${max} cm. Such eine ebenere Stelle oder dreh den Camper.`, step: k, n: x };
+    return { say: s.put, sub: `Es fehlen ${s.side} ${lvCm(x)}${NB}cm.${next ? ` Danach ${LV_STEP[next].side} noch ${lvCm(c.lift[next])}${NB}cm.` : ''}`, step: k, n: x, btn: ['go', 'Keile liegen, los geht’s', 1, k] };
+  }
+  // one long tone = STOPP, two short ones = no values
+  function lvBeep(stale) {
+    if (stale) setTimeout(lvTone, 260, 0.15);
+    lvTone(stale ? 0.15 : 0.6);
+    if (navigator.vibrate) navigator.vibrate(stale ? [150, 110, 150] : 400);
+  }
+  function lvTone(sec) {
+    try {
+      const o = lvAudio.createOscillator();
+      const g = lvAudio.createGain();
+      o.frequency.value = 880;
+      g.gain.value = 0.25;
+      o.connect(g).connect(lvAudio.destination);
+      o.start();
+      o.stop(lvAudio.currentTime + sec);
+    } catch {
+      /* no sound: the text is enough */
+    }
+  }
+
+  // ---- drawing ----
+  function lvPlan(c, v) {
+    const of = (k) => (v.ok || (v.done && LV_STEP[v.step].w.includes(k)) ? 'ok' : v.step && LV_STEP[v.step].w.includes(k) ? 'todo' : 'idle');
+    const wheel = (k) => {
+      const s = of(k);
+      return `<div class="w ${s}" style="grid-column:${k[1] === 'l' ? 1 : 3};grid-row:${k[0] === 'v' ? 1 : 2}">${s === 'ok' ? `<div class="tick">${LV_IC.tick}</div>` : s === 'todo' ? `<div class="up"${v.n < 0 ? ' style="transform:rotate(180deg)"' : ''}>${LV_IC.up}</div><div class="n">${lvCm(v.n)}<small>cm</small></div>` : ''}<div class="t">${LV_NAME[k]}</div></div>`;
+    };
+    const tyre = (k, x, y) => `<rect class="tyre ${c ? of(k) : 'idle'}" x="${x}" y="${y}" width="13" height="40" rx="5"/>`;
+    const f = (x) => (Math.max(-1, Math.min(1, x / 4)) * 22).toFixed(1); // the bubble moves to the higher side
+    return `<div class="plan${c ? '' : ' off'}">${c ? Object.keys(LV_NAME).map(wheel).join('') : ''}<svg class="lvan" viewBox="0 0 128 268" role="img" aria-label="Camper von oben, vorn ist oben"><text class="fr" x="64" y="12">VORN</text>${tyre('vl', 9, 58)}${tyre('vr', 106, 58)}${tyre('hl', 9, 186)}${tyre('hr', 106, 186)}
+      <path class="body" d="M40 22h48c13 0 20 10 20 24v196c0 10-6 16-16 16H36c-10 0-16-6-16-16V46c0-14 7-24 20-24z"/><path class="glass" d="M34 60c2-10 8-15 14-15h32c6 0 12 5 14 15-18-5-42-5-60 0z"/><rect class="det" x="46" y="74" width="36" height="22" rx="5"/><rect class="det" x="46" y="218" width="36" height="22" rx="5"/>
+      <circle class="ring" cx="64" cy="156" r="30"/><circle class="ring2" cx="64" cy="156" r="11"/>${c ? `<circle class="ball ${v.ok ? 'ok' : ''}" cx="${64 + +f(c.q)}" cy="${156 - +f(c.p)}" r="7"/>` : ''}</svg></div>`;
+  }
+  // small camper with the sensor in it, drawn larger than life
+  const lvCar = (i) => `<svg class="car" viewBox="0 0 160 212" aria-hidden="true"><text class="fr" x="80" y="11">VORN</text>${[[17, 46], [131, 46], [17, 152], [131, 152]].map(([x, y]) => `<rect class="tyre idle" x="${x}" y="${y}" width="12" height="32" rx="5"/>`).join('')}
+    <path class="body" d="M50 18h60c16 0 24 10 24 24v152c0 10-6 15-16 15H42c-10 0-16-5-16-15V42c0-14 8-24 24-24z"/><path class="glass" d="M38 54c2-10 9-15 16-15h52c7 0 14 5 16 15-24-5-60-5-84 0z"/>
+    <g class="sens" transform="rotate(${i * 90} 80 128)"><rect x="42" y="103" width="76" height="50" rx="7"/><path d="M80 108l8 9h-5v9h-6v-9h-5z"/><path d="M47 128l9-8v5h9v6h-9v5z"/><text x="84" y="145">EasyLevel</text></g></svg>`;
+  const lvAx = (x, a, b) => (Math.abs(x) < 0.05 ? 'eben' : `${de1(Math.abs(x))}° ${x > 0 ? a : b} höher`);
+  const lvDeg = (t) => `<span>längs <b>${lvAx(t.p, 'vorn', 'hinten')}</b> ·</span> <span>quer <b>${lvAx(t.q, 'rechts', 'links')}</b></span>`;
+  // Only touch what changed: a button that is replaced under the finger swallows the tap
+  function lvPut(id, html) {
+    if (lv.html[id] === html || !$(id)) return;
+    lv.html[id] = html;
+    $(id).innerHTML = html;
+  }
+  const lvSay = (v) => `<div class="say ${v.cls || ''}"><b>${v.say}</b>${v.big != null ? lvBig(v.big) : ''}<span>${v.sub}</span></div>`;
+  const lvBtn = (b) => (b ? `<button class="btn${b[2] ? ' primary' : ''}" data-l="${b[0]}"${b[3] ? ` data-k="${b[3]}"` : ''}>${b[1]}</button>` : '');
+  const lvNote = (kind, html, b, more = '') => `<div class="banner lv-note ${kind}"><div>${html}</div>${lvBtn(b)}${more}</div>`;
+
+  // What the connection is worth right now: off, pause, wait, none, stale or live
+  function lvState(now) {
+    if (!boxOnline()) return lv.drive ? 'stale' : 'off'; // a driver has to stop, whatever the reason
+    if (lv.paused) return 'pause';
+    const last = lv.vals[lv.vals.length - 1];
+    const age = last ? now - last.t : Infinity;
+    if (lv.st === 3 && last && age < (lv.drive ? LV_STALE : 3000)) return now < lv.stale ? 'stale' : 'live';
+    if (lv.drive) {
+      lv.stale = now + 1000; // do not flicker
+      return 'stale';
+    }
+    if (lv.st === 3 && last && age < 8000) return 'stale';
+    return now - Math.max(lv.stAt, lv.at) > 45000 && lv.st !== 3 ? 'none' : 'wait';
+  }
+  function lvTick() {
+    if (!lv) return;
+    const now = performance.now();
+    if (!document.hidden && !lv.paused && lvCfg().mac && lv.view !== 'pair' && boxOnline() && now - lv.asked >= 2000) {
+      lv.asked = now;
+      lv.sent.set(++lv.n, now);
+      if (lv.sent.size > 20) lv.sent.delete(lv.sent.keys().next().value);
+      link.askLevel(lv.n);
+    }
+    if (!lv.drive && now - lv.moved > LV_PAUSE) lv.paused = true;
+    const s = lvState(now);
+    if (lv.drive && s === 'stale' && lv.was !== 'stale') lvBeep(true);
+    lv.was = s;
+    const last = lv.vals[lv.vals.length - 1];
+    const pill = $('lv-pill');
+    if (pill) {
+      const [k, t] = lv.view === 'pair' ? (boxOnline() ? ['', 'Online'] : ['bad', 'Offline']) : { live: ['', 'Live'], stale: ['bad', 'Keine Werte'], wait: ['warn', 'Verbindet …'], none: ['bad', 'Kein Sensor'], off: ['bad', 'Offline'], pause: ['warn', 'Pause'] }[s];
+      if (pill.textContent !== t) pill.lastChild.textContent = t;
+      pill.className = 'pill ' + k;
+    }
+    if (lv.view === 'pair') return lvDrawPair();
+    if (lv.view === 'set') return lvDrawNow(s === 'live' && last ? last : null);
+    let say = '';
+    let html;
+    if (s === 'live') {
+      const c = lvLift(last);
+      const v = lvView(c, now - last.t, now);
+      say = v.say;
+      html = lvSay(v);
+      lvPut('lv-plan', lvPlan(c, v));
+      lvPut('lv-btn', lvBtn(v.btn));
+      lvPut('lv-deg', lvDeg(c));
+    } else {
+      if (s === 'stale') html = lvSay(lv.drive ? { cls: 'stop', say: (say = 'Anhalten'), sub: boxOnline() ? 'Die Werte kommen zu spät an. Sobald frische da sind, geht es weiter.' : 'Die Verbindung zur Box ist weg. Sobald sie wieder da ist, geht es weiter.' } : { say: (say = 'Kurz warten'), sub: 'Es kommen gerade keine neuen Werte.' });
+      else if (s === 'wait') html = lvNote('warn', '<b>Verbinde mit dem EasyLevel …</b><br>Das dauert meist 5 bis 20 Sekunden.');
+      else if (s === 'none') html = lvNote('', '<b>EasyLevel nicht gefunden</b><ul><li>Ist die Batterie im Sensor leer? Er braucht eine CR2450.</li><li>Ist die EasyLevel-App auf einem Handy offen? Dann bitte schließen.</li></ul>', ['again', 'Noch einmal suchen', 1], '<button class="linkbtn mid" data-l="pair">Anderen EasyLevel koppeln</button>');
+      else if (s === 'pause') html = lvNote('warn', '<b>Pause</b><br>Der Camper stand 15 Minuten still. Das schont die Batterie im Sensor.', ['again', 'Weiter ausrichten', 1]);
+      else html = lvNote('', '<b>Die Box ist offline</b><br>Ausrichten geht nur, wenn die Box im Camper Internet hat. Sobald sie wieder da ist, geht es hier von selbst weiter.');
+      lvPut('lv-plan', lvPlan(null, {}));
+      lvPut('lv-btn', lv.drive ? lvBtn(['cancel', 'Abbrechen']) : '');
+      lvPut('lv-deg', '');
+    }
+    lvPut('lv-say', html);
+    if ($('lv-sr').textContent !== say) $('lv-sr').textContent = say; // screen readers hear the instruction, not every number
+  }
+
+  // ---- settings ----
+  function lvDrawSet() {
+    const d = lv.draft;
+    const f = (k, l) => `<label>${l}<span class="in"><input data-f="${k}" inputmode="numeric" maxlength="3" value="${esc(d[k])}">cm</span></label>`;
+    const top = $('lvl').firstChild.scrollTop;
+    $('lv-body').innerHTML = `<div class="card"><h3>1. Camper und Keile</h3><p>Radstand und Spurweite findest du in den technischen Daten, oder du misst von Radmitte zu Radmitte.</p><div class="f2">${f('base', 'Radstand')}${f('track', 'Spurweite')}${f('wedge', 'Höhe deiner Keile')}</div></div>
+      <div class="card"><h3>2. Einbau des Sensors</h3><p>Dreh den Sensor im Bild, bis er so liegt wie in deinem Camper. An welcher Stelle er liegt, ist egal.</p><div class="mount">${lvCar(d.front)}</div><button class="btn" data-l="turn">Sensor drehen</button><p class="now" role="status">${LV_FRONT[d.front]}.</p></div>
+      <p class="err-msg" id="lv-err" role="alert"></p><button class="btn primary" data-l="save">Speichern</button>
+      ${lvReady() ? `<div class="card"><h3>3. Einmal gerade stellen</h3><p>Leg eine Wasserwaage im Wohnraum auf den Boden oder Tisch und stell den Camper damit gerade hin.</p><p class="now" id="lv-now"></p><button class="btn" data-l="zero" id="lv-zero" disabled>Jetzt ist er gerade</button>${lvCfg().zero ? '<button class="linkbtn mid" data-l="unzero">Gespeicherte Lage zurücksetzen</button>' : ''}</div>` : '<p class="hint">Nach dem Speichern kannst du die gerade Lage einmal einstellen.</p>'}
+      <button class="linkbtn mid" data-l="pair">Anderen EasyLevel koppeln</button>`;
+    lv.html = {};
+    lvErr(lv.err);
+    $('lvl').firstChild.scrollTop = top;
+  }
+  function lvDrawNow(last) {
+    const save = document.querySelector('#lvl [data-l="save"]');
+    save.disabled = !!lv.seq || !boxOnline();
+    const txt = lv.seq ? 'Speichert …' : boxOnline() ? 'Speichern' : 'Speichern geht, sobald die Box online ist';
+    if (save.textContent !== txt) save.textContent = txt;
+    if (!$('lv-now')) return;
+    lvPut('lv-now', last ? `Jetzt gemessen: ${lvDeg(lvTilt(last, lv.draft.front))}` : boxOnline() ? 'Warte auf Werte vom Sensor …' : 'Die Box ist offline.');
+    $('lv-zero').disabled = !last || !!lv.seq;
+  }
+  function lvErr(t) {
+    lv.err = t;
+    if ($('lv-err')) Object.assign($('lv-err'), { textContent: t, hidden: !t });
+  }
+  // Send a change and wait until the box has stored it
+  function lvSend(obj, done) {
+    if (lv.seq) return;
+    const me = lv;
+    const fail = (t) => {
+      if (lv !== me) return;
+      lv.seq = 0;
+      lvErr(t);
+      if (lv.view === 'pair') lvDrawPair();
+    };
+    const seq = Date.now();
+    if (!boxOnline() || !link || !link.sendCmd({ seq, level: obj, src: 'app' })) return fail('Box nicht erreichbar, nichts gespeichert.');
+    Object.assign(lv, { seq, done });
+    lvErr('');
+    setTimeout(() => lv === me && lv.seq === seq && fail('Nicht bestätigt, bitte noch einmal.'), 15000);
+  }
+  function lvAck(seq) {
+    if (!lv || !lv.seq || seq !== lv.seq) return;
+    lv.seq = 0;
+    lv.done();
+  }
+  const lvDirty = () => ['base', 'track', 'wedge', 'front'].some((k) => +String(lv.draft[k]).replace(',', '.') !== lvCfg()[k]);
+  // Leaving the settings keeps what was changed; only what cannot be stored needs a question
+  async function lvLeave(then) {
+    if (!lvReady() || !lvDirty()) return then();
+    if (lvSave(then)) return;
+    const me = lv;
+    if ((await ask({ title: 'Änderungen verwerfen?', text: lv.err || 'Die Box ist nicht erreichbar.', ok: 'Verwerfen' })) && lv === me) {
+      const c = lvCfg();
+      lv.draft = { base: c.base, track: c.track, wedge: c.wedge, front: c.front };
+      then();
+    }
+  }
+  // false = nothing was sent, the reason is shown
+  function lvSave(then) {
+    const d = lv.draft;
+    for (const [k, [lo, hi, name]] of Object.entries(LV_LIM)) {
+      const x = Math.round(+String(d[k]).replace(',', '.'));
+      if (!(x >= lo && x <= hi)) {
+        lvErr(`${name} muss zwischen ${lo} und ${hi} cm liegen.`);
+        document.querySelector(`#lvl [data-f="${k}"]`).focus();
+        return false;
+      }
+      d[k] = x;
+    }
+    const first = !lvReady();
+    lvSend({ base: d.base, track: d.track, wedge: d.wedge, front: d.front }, () => {
+      if (then) return then();
+      if (!first) return lvGo('live');
+      lvDrawSet(); // now the third step appears
+      $('lv-zero').closest('.card').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    return !!lv.seq;
+  }
+  async function lvZero() {
+    const me = lv;
+    if (!(await ask({ title: 'Steht der Camper gerade?', text: 'Diese Lage wird als „gerade“ gespeichert, eine frühere ersetzt.', ok: 'Ja, speichern' }))) return;
+    if (lv !== me || !lv.vals.length) return;
+    // the last 2 seconds, so a wobble does not count
+    const a = lv.vals.slice(-10);
+    const mid = (k) => Math.round((a.reduce((s, x) => s + x[k], 0) / a.length) * 100);
+    const p0 = mid('p');
+    const q0 = mid('q');
+    if (Math.max(Math.abs(p0), Math.abs(q0)) > 2000) return lvErr('Der Sensor liegt zu schräg. Leg ihn flach hin.');
+    lvSend({ zero: 1, p0, q0 }, () => lvGo('live'));
+  }
+
+  // ---- pairing ----
+  function lvSearch() {
+    lv.scanAt = Date.now();
+    lv.err = '';
+    if (!link || !boxOnline() || !link.sendCmd({ seq: Date.now(), pair: { scan: 90, what: 'level' }, src: 'app' })) lv.scanAt = 0;
+    lvDrawPair();
+  }
+  const lvStopSearch = () => link && boxOnline() && lv.scanAt && link.sendCmd({ seq: Date.now(), pair: { stop: 1 }, src: 'app' });
+  function lvDrawPair() {
+    const mine = box.scan && box.scan.src === 'easylevel' && lv.scanAt && box.scan.at > lv.scanAt;
+    const list = mine ? box.scan.list : [];
+    const run = !!lv.scanAt && Date.now() - lv.scanAt < 95000 && !(mine && box.scan.done);
+    lvPut('lv-body', `<p class="lv-p">Leg den Sensor in die Nähe der Box und schließ die EasyLevel-App. Auf dem Campingplatz kann auch der Sensor vom Nachbarn auftauchen, deiner hat meist das stärkste Signal.</p>
+      <div class="cands">${list.map((c) => `<div class="card lv-cand"><div><b>${esc(c.name)}</b><small>Signal ${sigText(c.rssi)}${c.paired ? ' · schon gekoppelt' : ''}</small></div><button class="btn${c.paired ? '' : ' primary'}" data-l="take" data-mac="${esc(c.mac)}"${lv.seq ? ' disabled' : ''}>${lv.seq ? 'Speichert …' : c.paired ? 'Behalten' : 'Koppeln'}</button></div>`).join('')}</div>
+      <p class="lv-p" role="status">${!boxOnline() ? 'Die Box ist offline. Koppeln geht, sobald sie wieder da ist.' : run ? '<i class="spin"></i> Die Box sucht …' : list.length ? '' : 'Kein EasyLevel gefunden. Ist die Batterie im Sensor leer?'}</p>
+      ${lv.err ? `<p class="err-msg" role="alert">${lv.err}</p>` : ''}${run ? '' : `<button class="btn" data-l="search"${boxOnline() ? '' : ' disabled'}>Noch einmal suchen</button>`}`);
+  }
+
+  $('btn-level').addEventListener('click', lvOpen);
+  $('lvl').addEventListener('close', lvClose);
+  $('lvl').addEventListener('input', (e) => lv && lv.draft && e.target.dataset.f && (lv.draft[e.target.dataset.f] = e.target.value));
+  $('lvl').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-l]');
+    if (!b || !lv || b.disabled) return;
+    const a = b.dataset.l;
+    const now = performance.now();
+    if (a === 'close') return lv.view === 'set' && lvReady() ? lvLeave(() => lvGo('live')) : lv.view === 'pair' && lvReady() ? lvGo('set') : $('lvl').close();
+    if (a === 'set' || (a === 'pair' && lv.view !== 'set')) lvGo(a);
+    if (a === 'pair' && lv.view === 'set') lvLeave(() => lvGo('pair'));
+    if (a === 'search') lvSearch();
+    if (a === 'take') lvSend({ mac: b.dataset.mac }, () => { lv.vals = []; lvGo('set'); });
+    if (a === 'turn') {
+      lv.draft.front = (lv.draft.front + 1) % 4;
+      lvDrawSet();
+      document.querySelector('#lvl [data-l="turn"]').focus({ preventScroll: true });
+    }
+    if (a === 'save') lvSave();
+    if (a === 'zero') lvLeave(lvZero);
+    if (a === 'unzero') lvSend({ zero: 0 }, lvDrawSet);
+    if (a === 'again') Object.assign(lv, { paused: false, moved: now, stAt: now, at: now });
+    if (a === 'go') {
+      // sound is only allowed after a tap
+      try {
+        lvAudio = lvAudio || new (window.AudioContext || window.webkitAudioContext)();
+        lvAudio.resume();
+      } catch {
+        /* no sound */
+      }
+      Object.assign(lv, { drive: b.dataset.k, latch: 0 });
+    }
+    if (a === 'done' || a === 'cancel') Object.assign(lv, { drive: null, latch: 0, moved: now });
+    if (link instanceof DemoLink) link.drive = lv.drive;
+    lvTick();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (lv) Object.assign(lv, { sync: [], sent: new Map(), vals: [], asked: 0, stAt: performance.now() }); // the clock of a sleeping phone may stop
+  });
 
   // refresh "vor X Min." and staleness; reconnect when the app comes back to the front
   setInterval(() => {

@@ -486,6 +486,39 @@ dialog.sheet{overflow:auto}
 .foot{padding-bottom:calc(12px + env(safe-area-inset-bottom,0px))}
 .sum{font-size:14.5px;background:var(--ember-soft);border-radius:14px;padding:10px 12px}
 #p-add:disabled{opacity:.5}
+/* ---- levelling ("Ausrichten"): the dialog decides the layout, not the window ---- */
+dialog.lvd{border:0;padding:0;margin:auto;width:100%;max-width:none;height:100vh;height:100dvh;max-height:none;background:var(--app);color:var(--fg);overflow:hidden;container-type:size}
+dialog.lvd::backdrop{background:var(--scrim)}
+@media (min-width:600px) and (min-height:700px){dialog.lvd{max-width:1000px;height:min(740px,94dvh);border-radius:22px} dialog.lvd.v-set,dialog.lvd.v-pair{max-width:520px;height:min(900px,94dvh)}}
+.lvd .lv-scr{height:100%;overflow:auto;display:flex;flex-direction:column}
+.lvd .lv-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:max(14px,env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 10px max(16px,env(safe-area-inset-left,0px))}
+.lvd .lv-head h2{margin:0;font:800 22px/1.2 var(--f-display)} .lvd .lv-head h2:focus{outline:0} .lvd .lv-head .r{display:flex;align-items:center;gap:4px;flex:none}
+.lvd .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0}
+.lvd .lv-body{flex:1;display:grid;gap:12px;align-content:start;padding:4px max(16px,env(safe-area-inset-right,0px)) calc(16px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+.lvd .say{text-align:center;padding:4px 0 0;min-height:74px} .lvd .say b{display:block;font:800 27px/1.15 var(--f-display);letter-spacing:-.01em;text-wrap:balance} .lvd .say span{display:block;margin-top:4px;font-size:15px;color:var(--dim)}
+.lvd .say .big{display:block;font:800 88px/1 var(--f-display);font-variant-numeric:tabular-nums;color:var(--ember-text);letter-spacing:-.03em} .lvd .say .big small{font-size:32px;letter-spacing:0;margin-left:4px}
+.lvd .say.ok,.lvd .say.stop{border-radius:20px;padding:14px 16px} .lvd .say.ok{background:var(--ok-text)} .lvd .say.stop{background:var(--bad-text)} .lvd .say.ok b,.lvd .say.ok span,.lvd .say.stop b,.lvd .say.stop span{color:var(--primary-fg)} .lvd .say.stop b{font-size:48px}
+.lvd .deg{margin:0;text-align:center;font-size:14.5px;color:var(--dim);font-variant-numeric:tabular-nums} .lvd .deg b,.lvd .now b{color:var(--fg);font-weight:600} .lvd .deg span,.lvd .now span{white-space:nowrap} .lvd .deg:empty,.lvd #lv-btn:empty{display:none}
+.lvd .card.pl{padding:16px 6px}
+.lvd .plan{display:grid;grid-template-columns:minmax(0,1fr) 150px minmax(0,1fr);grid-template-rows:1fr 1fr;gap:0 4px} .lvd .plan.off{filter:grayscale(1);opacity:.4}
+.lvd .lvan{grid-column:2;grid-row:1/3;width:150px;height:auto;display:block}
+.lvd .w{display:grid;align-content:center;justify-items:center;text-align:center;min-width:0} .lvd .w .t{font-size:15px;color:var(--dim);margin-top:4px;white-space:nowrap} .lvd .w.idle .t{color:var(--faint)}
+.lvd .w .n{font:800 44px/1 var(--f-display);font-variant-numeric:tabular-nums;letter-spacing:-.02em;color:var(--ember-text);white-space:nowrap} .lvd .w .n small{font-size:18px;font-weight:700;margin-left:3px;letter-spacing:0}
+.lvd .tick{width:44px;height:44px;border-radius:50%;background:var(--ok-text);color:var(--card);display:grid;place-items:center} .lvd .tick svg{width:28px;height:28px} .lvd .up{height:14px;color:var(--ember)} .lvd .up svg{display:block;width:22px;height:14px}
+.lvd .tyre{fill:var(--ember)} .lvd .tyre.idle{fill:var(--track)} .lvd .tyre.ok{fill:var(--ok)} .lvd .body{fill:var(--glass);stroke:var(--dim);stroke-width:2.5} .lvd .glass{fill:var(--cold);opacity:.35} .lvd .det{fill:none;stroke:var(--faint);stroke-width:2}
+.lvd .ring{fill:var(--card);stroke:var(--faint);stroke-width:2} .lvd .ring2{fill:none;stroke:var(--ok);stroke-width:2} .lvd .ball{fill:var(--ember)} .lvd .ball.ok{fill:var(--ok)} .lvd .fr{font:500 11.5px var(--f-mono);letter-spacing:.08em;fill:var(--dim);text-anchor:middle}
+.lvd .lv-note{display:grid;gap:12px;font-size:15px} .lvd .lv-note ul{margin:6px 0 0;padding-left:20px} .lvd .lv-p{margin:0;font-size:14.5px;color:var(--dim)} .lvd .lv-p .spin{display:inline-block;vertical-align:-3px;margin-right:6px} .lvd .err-msg{margin:0} .lvd .linkbtn.mid{text-align:center;width:100%}
+.lvd h3{margin:0 0 4px;font:700 16px/1.3 var(--f-display)} .lvd .card > p{margin:0 0 10px;font-size:14px;color:var(--dim)} .lvd .card > p.now{margin:10px 0;color:var(--fg);font-weight:600}
+.lvd .f2{display:grid;grid-template-columns:1fr 1fr;gap:12px} .lvd .f2 label{display:grid;gap:4px;font-size:13px;color:var(--dim)} .lvd .in{display:flex;align-items:center;gap:8px} .lvd .in input{width:100%;min-width:0;min-height:46px;border:1px solid var(--line);border-radius:12px;background:var(--app);padding:8px 12px;font-size:16px;color:var(--fg)}
+.lvd .mount{display:grid;place-items:center;margin:4px 0 12px} .lvd .car{width:170px;height:auto} .lvd .car .body{fill:var(--card);stroke-width:2} .lvd .sens rect{fill:var(--card);stroke:var(--ember-text);stroke-width:2.5} .lvd .sens path{fill:var(--ember-text)} .lvd .sens text{font:700 11px var(--f-display);fill:var(--fg);text-anchor:middle}
+.lvd .btn:disabled{opacity:.5;cursor:default} .lvd .cands{display:grid;gap:10px} .lvd .cands:empty{display:none} .lvd .lv-cand{display:flex;align-items:center;gap:12px} .lvd .lv-cand > div{flex:1;min-width:0} .lvd .lv-cand b{display:block} .lvd .lv-cand small{color:var(--dim);font-size:13.5px} .lvd .lv-cand .btn{width:auto;min-width:112px}
+@container (max-width:359px){.lvd .lv-head h2{font-size:19px} .lvd .lv-head .r{gap:0} .lvd .plan{grid-template-columns:minmax(0,1fr) 104px minmax(0,1fr)} .lvd .lvan{width:104px} .lvd .w .n{font-size:32px} .lvd .w .n small{font-size:15px} .lvd .w .t{font-size:13.5px} .lvd .say{min-height:0} .lvd .say b{font-size:24px} .lvd .say .big{font-size:72px} .lvd .lv-body{gap:10px} .lvd .card.pl{padding:12px 6px}}
+@container (min-width:700px){.lvd.v-live .lv-body{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);grid-template-rows:auto auto 1fr;gap:16px 20px;padding:8px 24px 24px;align-content:center;flex:none;margin:auto 0;width:100%} .lvd.v-live .card.pl{grid-column:1;grid-row:1/4;align-self:center} .lvd.v-live .lv-body > :not(.pl){grid-column:2;align-self:start}
+  .lvd .plan{grid-template-columns:minmax(0,1fr) 210px minmax(0,1fr)} .lvd .lvan{width:210px} .lvd .w .n{font-size:58px} .lvd .w .n small{font-size:24px} .lvd .say,.lvd .deg{text-align:left} .lvd .say b{font-size:36px} .lvd .say span,.lvd .deg{font-size:16px} .lvd .say.ok,.lvd .say.stop{text-align:center} .lvd .say .big{font-size:120px} .lvd .say.stop b{font-size:56px}}
+@container (min-width:560px) and (max-height:500px){.lvd .lv-head{padding-top:max(6px,env(safe-area-inset-top,0px));padding-bottom:2px} .lvd.v-live .lv-body{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);grid-template-rows:auto auto 1fr;gap:8px 16px;padding:0 max(16px,env(safe-area-inset-right,0px)) 10px max(16px,env(safe-area-inset-left,0px));align-content:start;margin:0} .lvd.v-live .card.pl{grid-column:1;grid-row:1/4;padding:8px;align-self:start} .lvd.v-live .lv-body > :not(.pl){grid-column:2;align-self:start}
+  .lvd .plan{grid-template-columns:minmax(0,1fr) 138px minmax(0,1fr)} .lvd .lvan{width:138px;max-height:calc(100cqh - 86px)} .lvd .w .n{font-size:40px} .lvd .w .n small{font-size:18px} .lvd .say,.lvd .deg{text-align:left} .lvd .say{min-height:0} .lvd .say b{font-size:25px} .lvd .say span,.lvd .deg{font-size:14.5px} .lvd .say .big{font-size:76px} .lvd .say.stop b{font-size:40px}}
+/* one more button in the header: on narrow phones the drawing gives way */
+@media (max-width:419px){body.lvl .top .van svg{display:none}} @media (max-width:359px){body.lvl .top .pill{padding:6px 8px;max-width:36vw} body.lvl .top-r{gap:0}}
 /* ---- setup assistant: full screen on phones, a window on tablets ---- */
 dialog.wizard{border:0;padding:0;margin:auto;width:100%;max-width:460px;height:100vh;height:100dvh;max-height:none;background:var(--app);color:var(--fg);overflow:hidden}
 dialog.wizard[open]{display:flex;flex-direction:column}
@@ -519,7 +552,7 @@ dialog.wizard::backdrop{background:var(--scrim)}
 .wizard .checks .linkbtn{color:var(--ember-text)}
 .wizard .st{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--glass);color:var(--faint)} .wizard .st svg{width:20px;height:20px}
 .wizard .ok > .st{background:var(--ok);color:var(--card)} .wizard .bad > .st{background:var(--bad);color:var(--card)}
-.wizard .spin{width:18px;height:18px;border-radius:50%;border:3px solid var(--track);border-top-color:var(--ember);animation:rot .8s linear infinite}
+.wizard .spin,.lvd .spin{width:18px;height:18px;border-radius:50%;border:3px solid var(--track);border-top-color:var(--ember);animation:rot .8s linear infinite}
 @keyframes rot{to{transform:rotate(1turn)}}
 .wizard .helpl{margin:10px 0 0;padding:0;list-style:none;counter-reset:h;display:grid;gap:11px} .wizard .helpl li{counter-increment:h;display:flex;gap:11px;font-size:14.5px}
 .wizard .helpl li::before{content:counter(h);flex:none;width:23px;height:23px;border-radius:50%;background:var(--glass);font:700 13px/23px var(--f-display);text-align:center;color:var(--dim)}
@@ -540,7 +573,7 @@ dialog.wizard::backdrop{background:var(--scrim)}
 .wizard .wz .hint{margin:0;font-size:13.5px}
 .wizard .big{width:84px;height:84px;border-radius:50%;background:var(--ok);color:var(--card);display:grid;place-items:center} .wizard .big svg{width:52px;height:52px} .wizard .big.part{background:var(--warn)}
 .todo{display:flex;align-items:center;gap:12px;border-color:var(--ember)} .todo > div{flex:1} .todo b{display:block} .todo small{color:var(--dim);font-size:13.5px} .todo .btn{width:auto;min-height:46px;padding:0 18px}
-@media (prefers-reduced-motion:reduce){.wizard .radar span{animation:none;opacity:.35;transform:scale(.8)} .wizard .spin{animation-duration:3s}}
+@media (prefers-reduced-motion:reduce){.wizard .radar span{animation:none;opacity:.35;transform:scale(.8)} .wizard .spin,.lvd .spin{animation-duration:3s}}
 body:not(.wide) #todo{margin-bottom:10px}
 </style>
 </head>
@@ -587,6 +620,7 @@ body:not(.wide) #todo{margin-bottom:10px}
     <div class="top-r">
       <span class="clock" id="clock" aria-hidden="true"><b id="clock-t"></b><small id="clock-d"></small></span>
       <span class="pill" id="pill" role="status"><i></i><span id="pilltxt">Verbinde …</span></span>
+      <button class="icon-btn" id="btn-level" aria-label="Ausrichten" hidden><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><rect x="1.5" y="7" width="21" height="10" rx="5"/><path d="M8 7v10M16 7v10" stroke-width="1.6"/><ellipse cx="12" cy="12" rx="2.6" ry="2.2" fill="currentColor" stroke="none"/></svg></button>
       <button class="icon-btn" id="btn-settings" aria-label="Einstellungen">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.3 7.3 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.3 7.3 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1c.5.4 1.1.7 1.7 1l.4 2.5h4l.4-2.5c.6-.3 1.2-.6 1.7-1l2.4 1 2-3.4-2-1.6zM12 15.3a3.3 3.3 0 1 1 0-6.6 3.3 3.3 0 0 1 0 6.6z" style="fill:currentColor"/></svg>
       </button>
@@ -840,6 +874,7 @@ body:not(.wide) #todo{margin-bottom:10px}
 
 <!-- ===== Setup assistant (filled by app.js) ===== -->
 <dialog class="wizard" id="wiz" aria-label="Einrichtung"></dialog>
+<dialog class="lvd" id="lvl" aria-label="Ausrichten"></dialog>
 
 <!-- ===== Single batteries ===== -->
 <!-- ===== Tablet: details of a card (its own elements are moved in here while it is open) ===== -->
