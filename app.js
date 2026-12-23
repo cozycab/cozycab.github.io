@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.12.4';
+  const APP_VERSION = '1.12.5';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -898,6 +898,7 @@
     $('banners-t').replaceChildren(...(isWide() ? [] : banners(false, true, false)));
     $('t-count').textContent = L.length === 1 ? '1 Sensor' : L.length + ' Sensoren';
     const list = $('t-list');
+    list.style.setProperty('--n', Math.max(8, ...L.map((s) => String(s.n || '').length)));
     while (list.children.length > L.length) list.lastChild.remove();
     L.forEach((s, i) => {
       const t = num(s.t);
