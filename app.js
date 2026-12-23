@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.13.1';
+  const APP_VERSION = '1.13.2';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -15,6 +15,7 @@
   const K_CFG = 'cozycab.cfg';
   const K_PREFS = 'cozycab.prefs';
   const K_MODE = 'cozycab.mode';
+  const K_RAMP = 'cozycab.ramp'; // length of the wedges' slope in cm, only kept on this device
   const K_BATT = 'cozycab.batt'; // id of the box that last reported a battery
 
   const $ = (id) => document.getElementById(id);
@@ -1875,7 +1876,9 @@
       clearInterval(this.lvIv);
       this.drive = null;
       if (!on) return;
-      const T = { p: -1.4, q: 1.2 };
+      const T = { p: -1.1, q: 1 };
+      const T0 = Object.assign({}, T);
+      let up = 0; // cm the first wheel has climbed
       const t0 = performance.now();
       const g = 180 / Math.PI;
       let goAt = 0;
@@ -1884,12 +1887,17 @@
         const c = this.s.lvl;
         const st = now - t0 < 1200 ? 1 : now - t0 < 2000 ? 2 : 3;
         if (this.off || !c.mac) return;
-        if (!this.drive) goAt = now + 1500;
-        else if (now > goAt) {
-          const len = 'vh'.includes(this.drive) ? c.base : c.track;
-          const ax = 'vh'.includes(this.drive) ? 'p' : 'q';
-          const up = 'vr'.includes(this.drive) ? 1 : -1;
-          if (T[ax] * up < 0) T[ax] += (up * 0.35 * g) / len; // 1.75 cm per second
+        const d = this.drive;
+        if (!d) {
+          goAt = now + 1500;
+          if (up) Object.assign(T0, T);
+          up = 0;
+        } else if (now > goAt && up < d.a) {
+          up = Math.min(d.a, up + 0.35); // 1.75 cm per second
+          const b = d.b < 1.5 ? 0 : Math.max(0, up - (d.a - d.b)); // the second wheel reaches its wedge later
+          const lift = { [d.k1]: d.k2 ? (up + b) / 2 : up, [d.k2]: (up - b) / 2 };
+          T.p = T0.p + (((lift.v || 0) - (lift.h || 0)) * g) / c.base;
+          T.q = T0.q + (((lift.r || 0) - (lift.l || 0)) * g) / c.track;
         }
         const w = () => (Math.random() - 0.5) * 0.03;
         this.h.level(st === 3 ? { st, b: Math.round(now), p: T.p + w(), q: T.q + w() } : { st, b: Math.round(now) });
@@ -3231,12 +3239,12 @@
   const LV_OK = 2; // cm; up to this difference per direction counts as level
   const LV_STALE = 1200; // ms; older values must not guide a driver
   const LV_PAUSE = 15 * 60000; // nothing moved for this long: let the sensor sleep
-  const LV_LIM = { base: [150, 800, 'Der Radstand'], track: [100, 260, 'Die Spurweite'], wedge: [3, 30, 'Die Keilhöhe'] };
+  const LV_LIM = { base: [150, 800, 'Der Radstand'], track: [100, 260, 'Die Spurweite'], wedge: [3, 30, 'Die Keilhöhe'], ramp: [10, 200, 'Die Länge der Schräge'] };
   const LV_STEP = {
-    v: { w: ['vl', 'vr'], put: 'Keile vor beide Vorderräder', side: 'vorn' },
-    h: { w: ['hl', 'hr'], put: 'Keile vor beide Hinterräder', side: 'hinten' },
-    l: { w: ['vl', 'hl'], put: 'Keile vor die linken Räder', side: 'links' },
-    r: { w: ['vr', 'hr'], put: 'Keile vor die rechten Räder', side: 'rechts' },
+    v: { w: ['vl', 'vr'], put: 'Keile vor beide Vorderräder' },
+    h: { w: ['hl', 'hr'], put: 'Keile vor beide Hinterräder' },
+    l: { w: ['vl', 'hl'], put: 'Keile vor die linken Räder' },
+    r: { w: ['vr', 'hr'], put: 'Keile vor die rechten Räder' },
   };
   const LV_NAME = { vl: 'vorn links', vr: 'vorn rechts', hl: 'hinten links', hr: 'hinten rechts' };
   const LV_FRONT = ['Der Pfeil an der langen Seite zeigt nach vorn', 'Der Pfeil an der kurzen Seite zeigt nach vorn', 'Der Pfeil an der langen Seite zeigt nach hinten', 'Der Pfeil an der kurzen Seite zeigt nach hinten'];
@@ -3267,7 +3275,7 @@
     if (lv.view === 'pair' && v !== 'pair') lvStopSearch();
     const c = lvCfg();
     Object.assign(lv, { view: v, drive: null, latch: 0, err: '', ask: false, html: {}, moved: performance.now(), stAt: performance.now() });
-    if (v === 'set') lv.draft = { base: c.base || '', track: c.track || '', wedge: c.wedge || 12, front: c.front || 0 };
+    if (v === 'set') lv.draft = { base: c.base || '', track: c.track || '', wedge: c.wedge || 12, ramp: lvRamp(), front: c.front || 0 };
     $('lvl').className = 'lvd v-' + v;
     $('lvl').innerHTML = `<div class="lv-scr"><div class="lv-head"><h2 tabindex="-1">${{ live: 'Ausrichten', set: 'Einstellungen', pair: 'EasyLevel koppeln' }[v]}</h2><div class="r"><span class="pill" id="lv-pill" role="status"><i></i><span></span></span>${v === 'live' ? `<button class="icon-btn" data-l="set" aria-label="Ausrichten einstellen">${$('btn-settings').innerHTML}</button>` : ''}<button class="icon-btn" data-l="close" aria-label="${v === 'set' && lvReady() ? 'Zurück zum Ausrichten' : 'Schließen'}">${LV_IC.x}</button></div></div>
       <p class="sr" id="lv-sr" aria-live="assertive"></p><div class="lv-body" id="lv-body">${v === 'live' ? '<div id="lv-say"></div><div class="card pl" id="lv-plan"></div><div id="lv-btn"></div><p class="deg" id="lv-deg"></p>' : ''}</div></div>`;
@@ -3331,21 +3339,42 @@
     const Q = lvCfg().track * Math.sin(t.q * r);
     return Object.assign(t, { lift: { v: -L, h: L, l: Q, r: -Q } });
   }
-  // cm per second the end k is going up, from the last second or so
-  function lvSpeed(k) {
+  // Everything happens in one drive: a camper that stands on wedges cannot go up sideways afterwards. Two wedges are
+  // enough. They lie at the end (or side) that is further down; the wheel that is lowest in both directions gets the
+  // full height a = k1 + k2, its partner b = k1 - k2. Seen over all four wheels that is exactly the missing tilt, the
+  // suspension takes the rest. The partner's wedge lies further away, so the wheel reaches it later and climbs less.
+  function lvMake(c) {
+    const [k1, k2] = [c.lift.v > 0 ? 'v' : 'h', c.lift.l > 0 ? 'l' : 'r'].filter((k) => c.lift[k] > LV_OK).sort((x, y) => c.lift[y] - c.lift[x]);
+    if (!k1) return null;
+    const w = LV_STEP[k1].w;
+    if (!k2) return { k1, k2: null, wa: w[0], wb: w[1], a: c.lift[k1], b: c.lift[k1] };
+    const wa = w.find((x) => LV_STEP[k2].w.includes(x));
+    return { k1, k2, wa, wb: w.find((x) => x !== wa), a: c.lift[k1] + c.lift[k2], b: c.lift[k1] - c.lift[k2] };
+  }
+  const lvOne = (d) => d.b < 1.5; // the partner needs no wedge
+  const lvRamp = () => num(store.get(K_RAMP)) || (lvCfg().wedge || 12) * 4; // cm on the ground until a wedge is at full height
+  const lvGap = (d) => (lvOne(d) ? 0 : Math.max(0, Math.round(((d.a - d.b) * lvRamp()) / lvCfg().wedge / 5) * 5));
+  // cm the wheels still have to go up
+  const lvLeft = (d, c) => (d.k2 ? [c.lift[d.k1] + c.lift[d.k2], c.lift[d.k1] - c.lift[d.k2]] : [c.lift[d.k1], c.lift[d.k1]]);
+  // cm per second the first wheel is going up, from the last second or so
+  function lvSpeed(d) {
     const last = lv.vals[lv.vals.length - 1];
     const from = lv.vals.find((x) => last.t - x.t < 1100);
-    return last.t - from.t < 300 ? 0 : ((lvLift(from).lift[k] - lvLift(last).lift[k]) / (last.t - from.t)) * 1000;
+    return last.t - from.t < 300 ? 0 : ((lvLeft(d, lvLift(from))[0] - lvLeft(d, lvLift(last))[0]) / (last.t - from.t)) * 1000;
   }
   const lvCm = (x) => Math.round(Math.abs(x));
   const lvBig = (x) => `<i class="big">${lvCm(x)}<small>cm</small></i>`;
-  // What to do now: one step at a time, never more than two wheels. While driving, the step stays, so passing the goal
-  // says "back" and not "the other end up".
+  // what the plan shows at the wheels: the cm to go up and, before the drive, where the wedge lies
+  const lvWheels = (d, a, b, put) => Object.assign({ [d.wa]: { n: a, put: put && 'direkt ans Rad', gap: 0 } }, lvOne(d) ? {} : { [d.wb]: { n: b, put: put && (lvGap(d) ? `${lvGap(d)}${NB}cm davor` : 'direkt ans Rad'), gap: lvGap(d) } });
+  // What to do now. While driving, the plan stays, so passing the goal says "back" and not "the other end up".
   function lvView(c, age, now) {
-    if (lv.drive) {
-      const k = lv.drive;
-      const x = c.lift[k];
-      const up = lvSpeed(k);
+    const d = lv.drive;
+    if (d && d.back) {
+      return { say: 'Noch nicht ganz gerade', sub: `Roll zurück und leg ${lvOne(d) ? 'nur einen Keil' : 'die Keile neu'} hin wie im Bild. Dann noch einmal hoch.`, wheels: lvWheels(d, d.a, d.b, 1), btn: ['go', 'Keile liegen, los geht’s', 1] };
+    }
+    if (d) {
+      const [x, y] = lvLeft(d, c);
+      const up = lvSpeed(d);
       // STOPP comes early by what the camper still climbs until the driver sees it
       const ahead = Math.max(0, Math.min(6, up * (age / 1000 + 0.4)));
       if (!lv.latch && Math.abs(x) <= LV_OK + (x > 0 ? ahead : 0)) {
@@ -3353,22 +3382,29 @@
         lvBeep();
       }
       // it stays until the camper stands: only then the value counts
-      if (lv.latch && now - lv.latch > 2000 && Math.abs(up) < 0.6 && Math.abs(x) > LV_OK) lv.latch = 0;
+      const still = lv.latch && now - lv.latch > 1000 && Math.abs(up) < 0.6;
+      if (still && now - lv.latch > 2000 && Math.abs(x) > LV_OK) lv.latch = 0;
+      const wheels = lvWheels(d, x, y);
       if (lv.latch) {
-        const good = Math.abs(x) <= LV_OK && now - lv.latch > 1000 && Math.abs(up) < 0.6;
-        return { cls: 'stop', say: 'STOPP', sub: good ? 'Handbremse anziehen, dann „Fertig“.' : 'Stehen bleiben, die App prüft den Wert.', step: k, n: x, done: good, btn: good ? ['done', 'Fertig', 1] : ['cancel', 'Abbrechen'] };
+        const flat = !d.k2 || Math.max(Math.abs(c.lift[d.k1]), Math.abs(c.lift[d.k2])) <= LV_OK + 0.5;
+        if (still && Math.abs(x) <= LV_OK && !flat && now - lv.latch > 2000) {
+          // the first wheel is right, its partner is not: move that wedge by what is missing and drive again
+          Object.assign(d, { b: Math.min(d.a, d.b + y), back: 1 });
+          lv.latch = 0;
+          return lvView(c, age, now);
+        }
+        const good = still && Math.abs(x) <= LV_OK && flat;
+        return { cls: 'stop', say: 'STOPP', sub: good ? 'Handbremse anziehen, dann „Fertig“.' : 'Stehen bleiben, die App prüft den Wert.', wheels, done: good, btn: good ? ['done', 'Fertig', 1] : ['cancel', 'Abbrechen'] };
       }
-      if (x > 0) return { say: 'Langsam vorfahren', big: x, sub: 'Höhe fehlt noch, STOPP kommt von selbst', step: k, n: x, btn: ['cancel', 'Abbrechen'] };
-      return { say: 'Zu weit, etwas zurück', big: x, sub: 'zu hoch', step: k, n: x, btn: ['cancel', 'Abbrechen'] };
+      if (x > 0) return { say: 'Langsam vorfahren', big: x, sub: 'Höhe fehlt noch, STOPP kommt von selbst', wheels, btn: ['cancel', 'Abbrechen'] };
+      return { say: 'Zu weit, etwas zurück', big: x, sub: 'zu hoch', wheels, btn: ['cancel', 'Abbrechen'] };
     }
-    const todo = [c.lift.v > 0 ? 'v' : 'h', c.lift.l > 0 ? 'l' : 'r'].filter((k) => c.lift[k] > LV_OK).sort((a, b) => c.lift[b] - c.lift[a]);
-    if (!todo.length) return { cls: 'ok', say: 'Steht gerade', sub: 'Höchstens 2 cm Unterschied', ok: 1 };
-    const [k, next] = todo;
-    const x = c.lift[k];
-    const s = LV_STEP[k];
+    const n = (lv.next = lvMake(c));
+    if (!n) return { cls: 'ok', say: 'Steht gerade', sub: 'Höchstens 2 cm Unterschied', ok: 1 };
     const max = lvCfg().wedge;
-    if (x > max + LV_OK) return { say: 'Zu schräg für deine Keile', sub: `Es fehlen ${s.side} ${lvCm(x)} cm, deine Keile schaffen ${max} cm. Such eine ebenere Stelle oder dreh den Camper.`, step: k, n: x };
-    return { say: s.put, sub: `Es fehlen ${s.side} ${lvCm(x)}${NB}cm.${next ? ` Danach ${LV_STEP[next].side} noch ${lvCm(c.lift[next])}${NB}cm.` : ''}`, step: k, n: x, btn: ['go', 'Keile liegen, los geht’s', 1, k] };
+    if (n.a > max + LV_OK) return { say: 'Zu schräg für deine Keile', sub: `Es fehlen ${LV_NAME[n.wa]} ${lvCm(n.a)} cm, deine Keile schaffen ${max} cm. Such eine ebenere Stelle oder dreh den Camper.`, wheels: lvWheels(n, n.a, n.b) };
+    const one = lvOne(n);
+    return { say: one ? `Ein Keil ${LV_NAME[n.wa]}` : LV_STEP[n.k1].put, sub: `${one ? 'Leg ihn direkt ans Rad.' : lvGap(n) ? `${LV_NAME[n.wa].replace(/^./, (x) => x.toUpperCase())} direkt ans Rad, ${LV_NAME[n.wb]} ${lvGap(n)}${NB}cm davor.` : 'Beide direkt ans Rad.'} Dann einmal hochfahren.`, wheels: lvWheels(n, n.a, n.b, 1), btn: ['go', one ? 'Keil liegt, los geht’s' : 'Keile liegen, los geht’s', 1] };
   }
   // one long tone = STOPP, two short ones = no values
   function lvBeep(stale) {
@@ -3392,12 +3428,13 @@
 
   // ---- drawing ----
   function lvPlan(c, v) {
-    const of = (k) => (v.ok || (v.done && LV_STEP[v.step].w.includes(k)) ? 'ok' : v.step && LV_STEP[v.step].w.includes(k) ? 'todo' : 'idle');
+    const at = v.wheels || {};
+    const of = (k) => (v.ok || (v.done && at[k]) ? 'ok' : at[k] ? 'todo' : 'idle');
     const wheel = (k) => {
       const s = of(k);
-      return `<div class="w ${s}" style="grid-column:${k[1] === 'l' ? 1 : 3};grid-row:${k[0] === 'v' ? 1 : 2}">${s === 'ok' ? `<div class="tick">${LV_IC.tick}</div>` : s === 'todo' ? `<div class="up"${v.n < 0 ? ' style="transform:rotate(180deg)"' : ''}>${LV_IC.up}</div><div class="n">${lvCm(v.n)}<small>cm</small></div>` : ''}<div class="t">${LV_NAME[k]}</div></div>`;
+      return `<div class="w ${s}" style="grid-column:${k[1] === 'l' ? 1 : 3};grid-row:${k[0] === 'v' ? 1 : 2}">${s === 'ok' ? `<div class="tick">${LV_IC.tick}</div>` : s === 'todo' ? `<div class="up"${at[k].n < 0 ? ' style="transform:rotate(180deg)"' : ''}>${LV_IC.up}</div><div class="n">${lvCm(at[k].n)}<small>cm</small></div>` : ''}<div class="t">${LV_NAME[k]}</div>${s === 'todo' && at[k].put ? `<div class="put">${at[k].put}</div>` : ''}</div>`;
     };
-    const tyre = (k, x, y) => `<rect class="tyre ${c ? of(k) : 'idle'}" x="${x}" y="${y}" width="13" height="40" rx="5"/>`;
+    const tyre = (k, x, y) => `<rect class="tyre ${c ? of(k) : 'idle'}" x="${x}" y="${y}" width="13" height="40" rx="5"/>${c && at[k] && at[k].put ? `<path class="wedge" d="M${x - 1} ${y - 3 - Math.min(22, at[k].gap / 2.5)}h15v-14h-15z"/>` : ''}`;
     const f = (x) => (Math.max(-1, Math.min(1, x / 4)) * 22).toFixed(1); // the bubble moves to the higher side
     return `<div class="plan${c ? '' : ' off'}">${c ? Object.keys(LV_NAME).map(wheel).join('') : ''}<svg class="lvan" viewBox="0 0 128 268" role="img" aria-label="Camper von oben, vorn ist oben"><text class="fr" x="64" y="12">VORN</text>${tyre('vl', 9, 58)}${tyre('vr', 106, 58)}${tyre('hl', 9, 186)}${tyre('hr', 106, 186)}
       <path class="body" d="M40 22h48c13 0 20 10 20 24v196c0 10-6 16-16 16H36c-10 0-16-6-16-16V46c0-14 7-24 20-24z"/><path class="glass" d="M34 60c2-10 8-15 14-15h32c6 0 12 5 14 15-18-5-42-5-60 0z"/><rect class="det" x="46" y="74" width="36" height="22" rx="5"/><rect class="det" x="46" y="218" width="36" height="22" rx="5"/>
@@ -3416,7 +3453,7 @@
     $(id).innerHTML = html;
   }
   const lvSay = (v) => `<div class="say ${v.cls || ''}"><b>${v.say}</b>${v.big != null ? lvBig(v.big) : ''}<span>${v.sub}</span></div>`;
-  const lvBtn = (b) => (b ? `<button class="btn${b[2] ? ' primary' : ''}" data-l="${b[0]}"${b[3] ? ` data-k="${b[3]}"` : ''}>${b[1]}</button>` : '');
+  const lvBtn = (b) => (b ? `<button class="btn${b[2] ? ' primary' : ''}" data-l="${b[0]}">${b[1]}</button>` : '');
   const lvNote = (kind, html, b, more = '') => `<div class="banner lv-note ${kind}"><div>${html}</div>${lvBtn(b)}${more}</div>`;
 
   // What the connection is worth right now: off, pause, wait, none, stale or live
@@ -3484,7 +3521,7 @@
     const d = lv.draft;
     const f = (k, l) => `<label>${l}<span class="in"><input data-f="${k}" inputmode="numeric" maxlength="3" value="${esc(d[k])}">cm</span></label>`;
     const top = $('lvl').firstChild.scrollTop;
-    $('lv-body').innerHTML = `<div class="card"><h3>1. Camper und Keile</h3><p>Radstand und Spurweite findest du in den technischen Daten, oder du misst von Radmitte zu Radmitte.</p><div class="f2">${f('base', 'Radstand')}${f('track', 'Spurweite')}${f('wedge', 'Höhe deiner Keile')}</div></div>
+    $('lv-body').innerHTML = `<div class="card"><h3>1. Camper und Keile</h3><p>Radstand und Spurweite findest du in den technischen Daten, oder du misst von Radmitte zu Radmitte.</p><div class="f2">${f('base', 'Radstand')}${f('track', 'Spurweite')}${f('wedge', 'Höhe deiner Keile')}${f('ramp', 'Länge der Schräge')}</div><p class="after">Die Schräge misst du am Boden, vom flachen Anfang bis dahin, wo der Keil am höchsten ist.</p></div>
       <div class="card"><h3>2. Einbau des Sensors</h3><p>Dreh den Sensor im Bild, bis er so liegt wie in deinem Camper. An welcher Stelle er liegt, ist egal.</p><div class="mount">${lvCar(d.front)}</div><button class="btn" data-l="turn">Sensor drehen</button><p class="now" role="status">${LV_FRONT[d.front]}.</p></div>
       <p class="err-msg" id="lv-err" role="alert"></p><button class="btn primary" data-l="save">Speichern</button>
       ${lvReady() ? `<div class="card"><h3>3. Einmal gerade stellen</h3><p>Leg eine Wasserwaage im Wohnraum auf den Boden oder Tisch und stell den Camper damit gerade hin.</p><p class="now" id="lv-now"></p><button class="btn" data-l="zero" id="lv-zero" disabled>Jetzt ist er gerade</button>${lvCfg().zero ? '<button class="linkbtn mid" data-l="unzero">Gespeicherte Lage zurücksetzen</button>' : ''}</div>` : '<p class="hint">Nach dem Speichern kannst du die gerade Lage einmal einstellen.</p>'}
@@ -3527,7 +3564,7 @@
     lv.seq = 0;
     lv.done();
   }
-  const lvDirty = () => ['base', 'track', 'wedge', 'front'].some((k) => +String(lv.draft[k]).replace(',', '.') !== lvCfg()[k]);
+  const lvDirty = () => ['base', 'track', 'wedge', 'front', 'ramp'].some((k) => +String(lv.draft[k]).replace(',', '.') !== (k === 'ramp' ? lvRamp() : lvCfg()[k]));
   // Leaving the settings keeps what was changed; only what cannot be stored needs a question
   async function lvLeave(then) {
     if (!lvReady() || !lvDirty()) return then();
@@ -3535,7 +3572,7 @@
     const me = lv;
     if ((await ask({ title: 'Änderungen verwerfen?', text: lv.err || 'Die Box ist nicht erreichbar.', ok: 'Verwerfen' })) && lv === me) {
       const c = lvCfg();
-      lv.draft = { base: c.base, track: c.track, wedge: c.wedge, front: c.front };
+      lv.draft = { base: c.base, track: c.track, wedge: c.wedge, ramp: lvRamp(), front: c.front };
       then();
     }
   }
@@ -3553,6 +3590,7 @@
     }
     const first = !lvReady();
     lvSend({ base: d.base, track: d.track, wedge: d.wedge, front: d.front }, () => {
+      store.set(K_RAMP, d.ramp);
       if (then) return then();
       if (!first) return lvGo('live');
       lvDrawSet(); // now the third step appears
@@ -3621,7 +3659,8 @@
       } catch {
         /* no sound */
       }
-      Object.assign(lv, { drive: b.dataset.k, latch: 0 });
+      const d = lv.drive || lv.next; // the plan on the screen; lv.drive = second try with a moved wedge
+      if (d) Object.assign(lv, { drive: Object.assign(d, { back: 0 }), latch: 0 });
     }
     if (a === 'done' || a === 'cancel') Object.assign(lv, { drive: null, latch: 0, moved: now });
     if (link instanceof DemoLink) link.drive = lv.drive;
