@@ -2,9 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.13.0';
-  // not released to customers yet: the public demo shows "Ausrichten" only with ?demo&ausrichten
-  const DEMO_LEVEL = /ausrichten/.test(location.search);
+  const APP_VERSION = '1.13.1';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -1604,7 +1602,7 @@
         bat_mac: ['64:33:DB:00:00:01', '64:33:DB:00:00:02'],
         truma: { cp_plus: 1, error: 0, err_code: 0, status: 3, room: 14.2, room_set: 21, room_on: 1, water: 38.5, water_set: 40, water_on: 1, fan: 1, energy: 'gas', lin_fault: 0 },
         bat: null,
-        lvl: DEMO_LEVEL && { mac: 'D2:1E:00:00:00:01', base: 380, track: 180, wedge: 12, front: 0, zero: 0, p0: 0, q0: 0 },
+        lvl: { mac: 'D2:1E:00:00:00:01', base: 380, track: 180, wedge: 12, front: 0, zero: 0, p0: 0, q0: 0 },
         plan: { v: 1, on: 1, e: [[1, 127, 390, 510, 21, 10, 5, 40, 1], [2, 127, 1020, 1320, 21, 1, 5, 0, 1], [3, 96, 540, 1020, 19, 1, 5, 0, 0]], h: [0, 0], w: [0, 0], no: [0, 0] },
       };
       this.planId = 3;
@@ -1788,7 +1786,7 @@
       clearTimeout(this.upIv);
       const none = { mac: null, k: null, chk: null, level: null, temp: null, batt: null, q: null };
       Object.assign(this.s, { gas_a: none, gas_b: Object.assign({}, none), bat: undefined, bat_mac: [null, null], pair: 0, temps: [] });
-      this.s.lvl = DEMO_LEVEL && { mac: null, base: 0, track: 0, wedge: 12, front: 0, zero: 0, p0: 0, q0: 0 };
+      this.s.lvl = { mac: null, base: 0, track: 0, wedge: 12, front: 0, zero: 0, p0: 0, q0: 0 };
       Object.assign(this.s.cfg, { ga: '', gb: '', act: 0, kg: 0, no: 0 });
       Object.assign(this.hist, { gas_a: [], gas_b: [], bat: undefined });
       this.cut = null;
@@ -3672,6 +3670,7 @@
     takeSetupHash();
   } else if (params.has('demo') || hash === '#demo') {
     startDemo();
+    if (params.has('ausrichten')) lvOpen(); // link from the website straight into the levelling view
   } else if (cfg && store.get(K_MODE) !== 'demo') {
     startLive();
     // the phone was in the WiFi of the box and the app had to start again
