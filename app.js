@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.13.2';
+  const APP_VERSION = '1.14.0';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -414,6 +414,30 @@
   $('heat-more-btn').addEventListener('click', () => openMore('heat'));
   $('gas-more-btn').addEventListener('click', () => openMore('gas'));
   $('temp-more-btn').addEventListener('click', () => openMore('temp'));
+  // Seasonal decoration on the logo. One entry per occasion: first and last day as [month, day], both
+  // included, may run over new year. viewBox + drawing sit on the "c"; purely decorative, never a status.
+  const ANLAESSE = [
+    { name: 'weihnachten', von: [12, 1], bis: [12, 28], box: '0 0 140 110',
+      bild: '<path d="M18 82C20 50 34 14 66 8c30-5 53 17 61 45l-13 7c-6-12-13-19-22-22 6 14 9 28 10 44Z" fill="#dc3a32"/><path d="M92 38c-8-4-18-2-26 4 13 3 22 18 23 40h13c-1-16-4-30-10-44Z" fill="#b0262a"/><path d="M18 84q42 9 84 0" fill="none" stroke="#ffe9c9" stroke-width="22" stroke-linecap="round"/><circle cx="123" cy="62" r="13" fill="#ffe9c9"/>' },
+  ];
+  const anlassAm = (d) => {
+    const t = (d.getMonth() + 1) * 100 + d.getDate();
+    return ANLAESSE.find(({ von, bis }) => {
+      const a = von[0] * 100 + von[1], b = bis[0] * 100 + bis[1];
+      return a <= b ? t >= a && t <= b : t >= a || t <= b;
+    });
+  };
+  function showAnlass() {
+    const el = $('deko'), a = anlassAm(new Date()), name = a ? a.name : '';
+    if (el.dataset.name === name) return;
+    el.dataset.name = name;
+    el.toggleAttribute('hidden', !a);
+    el.setAttribute('viewBox', a ? a.box : '0 0 1 1');
+    el.innerHTML = a ? a.bild : '';
+  }
+  showAnlass();
+  setInterval(showAnlass, 60000);   // a wall tablet runs for weeks
+
   // tablet header: time and date, as on a wall display
   function tickClock() {
     if (!isWide()) return;

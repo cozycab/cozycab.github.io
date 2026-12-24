@@ -73,6 +73,11 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 /* header shows the brand (final logo: "cozycab" in Outfit 800, "cab" orange); the camper name sits in the line below */
 .van h1{margin:0;font:800 24px/1.05 var(--f-logo);letter-spacing:-.01em;white-space:nowrap}
 .van h1 span,.setup .logo b span{color:var(--brand)}
+/* small seasonal decoration on the "c" of the logo, see ANLAESSE in app.js */
+.van h1{position:relative}
+.van .deko{position:absolute;left:-.2em;top:-.23em;width:1.1em;height:.864em;overflow:visible;transform:rotate(-14deg);pointer-events:none;filter:drop-shadow(0 .5px .7px rgba(60,40,20,.6))} .van .deko[hidden]{display:none}
+/* phones: a little more air, so the decoration stays clear of the status bar */
+body:not(.wide) .top:has(.deko:not([hidden])){padding-top:calc(max(14px,env(safe-area-inset-top,0px)) + 5px)}
 .van p{margin:2px 0 0;font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .van > div{min-width:0}
 .top-r{display:flex;align-items:center;gap:4px;flex:none}
@@ -518,7 +523,7 @@ dialog.lvd::backdrop{background:var(--scrim)}
 @container (min-width:560px) and (max-height:500px){.lvd .lv-head{padding-top:max(6px,env(safe-area-inset-top,0px));padding-bottom:2px} .lvd.v-live .lv-body{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);grid-template-rows:auto auto 1fr;gap:8px 16px;padding:0 max(16px,env(safe-area-inset-right,0px)) 10px max(16px,env(safe-area-inset-left,0px));align-content:start;margin:0} .lvd.v-live .card.pl{grid-column:1;grid-row:1/4;padding:8px;align-self:start} .lvd.v-live .lv-body > :not(.pl){grid-column:2;align-self:start}
   .lvd .plan{grid-template-columns:minmax(0,1fr) 138px minmax(0,1fr)} .lvd .lvan{width:138px;max-height:calc(100cqh - 86px)} .lvd .w .n{font-size:40px} .lvd .w .n small{font-size:18px} .lvd .say,.lvd .deg{text-align:left} .lvd .say{min-height:0} .lvd .say b{font-size:25px} .lvd .say span,.lvd .deg{font-size:14.5px} .lvd .say .big{font-size:76px} .lvd .say.stop b{font-size:40px}}
 /* one more button in the header: on narrow phones the drawing gives way */
-@media (max-width:419px){body.lvl .top .van svg{display:none}} @media (max-width:359px){body.lvl .top .pill{padding:6px 8px;max-width:36vw} body.lvl .top-r{gap:0}}
+@media (max-width:419px){body.lvl .top .van > svg{display:none}} @media (max-width:359px){body.lvl .top .pill{padding:6px 8px;max-width:36vw} body.lvl .top-r{gap:0}}
 /* ---- setup assistant: full screen on phones, a window on tablets ---- */
 dialog.wizard{border:0;padding:0;margin:auto;width:100%;max-width:460px;height:100vh;height:100dvh;max-height:none;background:var(--app);color:var(--fg);overflow:hidden}
 dialog.wizard[open]{display:flex;flex-direction:column}
@@ -615,7 +620,7 @@ body:not(.wide) #todo{margin-bottom:10px}
   <header class="top pad-x" id="top" hidden>
     <div class="van">
       <svg viewBox="8 -2 106 80" width="46" height="35" aria-hidden="true"><use href="#van"/></svg>
-      <div><h1 aria-label="COZYCAB">cozy<span>cab</span></h1><p id="name">–</p></div>
+      <div><h1 aria-label="COZYCAB">cozy<span>cab</span><svg class="deko" id="deko" aria-hidden="true" hidden></svg></h1><p id="name">–</p></div>
     </div>
     <div class="top-r">
       <span class="clock" id="clock" aria-hidden="true"><b id="clock-t"></b><small id="clock-d"></small></span>
