@@ -2,7 +2,7 @@
 // or runs a built-in demo box without any broker.
 'use strict';
 (() => {
-  const APP_VERSION = '1.14.0';
+  const APP_VERSION = '1.14.1';
   const CONTRACT = 1;
   const LIB = {
     mqtt: 'https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js',
@@ -415,8 +415,10 @@
   $('gas-more-btn').addEventListener('click', () => openMore('gas'));
   $('temp-more-btn').addEventListener('click', () => openMore('temp'));
   // Seasonal decoration on the logo. One entry per occasion: first and last day as [month, day], both
-  // included, may run over new year. viewBox + drawing sit on the "c"; purely decorative, never a status.
+  // included, may run over new year. ort: own place instead of the one on the "c". viewBox + drawing sit on the "c"; purely decorative, never a status.
   const ANLAESSE = [
+    { name: 'silvester', von: [12, 31], bis: [1, 3], box: '0 0 140 110', ort: 'left:3.67em;top:-.3em;width:1.3em;height:1.02em;transform:none',
+      bild: '<g transform="translate(44 62) rotate(28) scale(1.05)"><path d="M0 24V62" stroke="#c99a63" stroke-width="5" stroke-linecap="round"/><path d="M-7 28q-3 12-9 18M7 28q3 12 9 18" stroke="#f5b53d" stroke-width="5" stroke-linecap="round" fill="none"/><rect x="-12" y="-20" width="24" height="44" rx="4" fill="#ffe9c9"/><path d="M-12-8l24-9v11l-24 9zM-12 11l24-9v11l-24 9z" fill="#dc3a32"/><path d="M-17-18 0-46 17-18Z" fill="#dc3a32" stroke="#dc3a32" stroke-width="4" stroke-linejoin="round"/></g><path d="M112.8 37.8L128.5 41.0M102.2 44.8L99.0 60.5M95.2 34.2L79.5 31.0M105.8 27.2L109.0 11.5" stroke="#f5b53d" stroke-width="7" stroke-linecap="round" fill="none"/><path d="M109.0 43.5L114.8 52.3M96.5 41.0L87.7 46.8M99.0 28.5L93.2 19.7M111.5 31.0L120.3 25.2" stroke="#e1702f" stroke-width="7" stroke-linecap="round" fill="none"/>' },
     { name: 'weihnachten', von: [12, 1], bis: [12, 28], box: '0 0 140 110',
       bild: '<path d="M18 82C20 50 34 14 66 8c30-5 53 17 61 45l-13 7c-6-12-13-19-22-22 6 14 9 28 10 44Z" fill="#dc3a32"/><path d="M92 38c-8-4-18-2-26 4 13 3 22 18 23 40h13c-1-16-4-30-10-44Z" fill="#b0262a"/><path d="M18 84q42 9 84 0" fill="none" stroke="#ffe9c9" stroke-width="22" stroke-linecap="round"/><circle cx="123" cy="62" r="13" fill="#ffe9c9"/>' },
   ];
@@ -432,6 +434,7 @@
     if (el.dataset.name === name) return;
     el.dataset.name = name;
     el.toggleAttribute('hidden', !a);
+    el.style.cssText = (a && a.ort) || '';
     el.setAttribute('viewBox', a ? a.box : '0 0 1 1');
     el.innerHTML = a ? a.bild : '';
   }

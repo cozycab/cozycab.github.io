@@ -76,6 +76,8 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 /* small seasonal decoration on the "c" of the logo, see ANLAESSE in app.js */
 .van h1{position:relative}
 .van .deko{position:absolute;left:-.2em;top:-.23em;width:1.1em;height:.864em;overflow:visible;transform:rotate(-14deg);pointer-events:none;filter:drop-shadow(0 .5px .7px rgba(60,40,20,.6))} .van .deko[hidden]{display:none}
+/* phones: the rocket stands right of the logo and gives way to the longer texts of a connection problem */
+body:not(.wide) .top:has(.pill:is(.bad,.warn)) .deko[data-name="silvester"]{display:none}
 /* phones: a little more air, so the decoration stays clear of the status bar */
 body:not(.wide) .top:has(.deko:not([hidden])){padding-top:calc(max(14px,env(safe-area-inset-top,0px)) + 5px)}
 .van p{margin:2px 0 0;font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
